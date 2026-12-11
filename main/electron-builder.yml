@@ -1,6 +1,9 @@
 publish:
-  - "github"
+  provider: github
+  owner: lethargicpillow
+  repo: Exiled-Exchange-2-Wayland
 productName: "Exiled Exchange 2"
+artifactName: "Exiled-Exchange-2-${version}-${arch}.${ext}"
 npmRebuild: false
 toolsets:
   appimage: 1.0.3
@@ -12,6 +15,7 @@ files:
     filter: ["main.js", "vision.js"]
   - from: "../renderer/dist"
     to: "."
+  - "node_modules/dbus-next/**"
 extraMetadata:
   main: "main.js"
 nsis:
@@ -24,6 +28,10 @@ win:
 linux:
   target:
     - "AppImage"
+  extraFiles:
+    - from: "build/linux-bin"
+      to: "bin"
+      filter: ["**/*"]
 mac:
   target:
     - target: "dmg"

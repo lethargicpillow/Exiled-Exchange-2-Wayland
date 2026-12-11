@@ -1,0 +1,15 @@
+# KDE Wayland preview
+Base: Kvan7 Exiled Exchange 2 v0.16.5 (ea5ef6ea9db83d4248b4e77a8c8f4f6b91f505b5).
+Ported from pns-sh/Exiled-Exchange-2-Wayland v0.15.8-4. The renderer and trade/item data stay at 0.16.5; donor auto-search modification is intentionally excluded.
+## Test
+Experimental Linux x64 build, not a released or runtime-validated package. KDE Plasma 6 Wayland and native Wayland PoE2 in borderless mode are the target. Quit stock EE2 first. A separate preview userData directory is used under KDE Wayland. Updates from upstream are disabled by the AppRun launcher.
+Use temporary access to /dev/uinput (no input-group membership):
+```sh
+sudo modprobe uinput
+sudo setfacl -m u:$USER:rw /dev/uinput
+chmod +x Exiled-Exchange-2-0.16.5-wayland.1-x64.AppImage
+./Exiled-Exchange-2-0.16.5-wayland.1-x64.AppImage
+```
+Revoke temporary permission after testing: `sudo setfacl -x u:$USER /dev/uinput`.
+Check Ctrl+D, Shift+Space, Esc, hotkey rebinding, Alt+Tab, multiple monitors, app/game exit and crash recovery. Wayland global mouse-area tracking, hold-Alt visibility, stash scroll, chat and stash-search input synthesis are not acceptance-tested; chat/stash-search synthesis is deliberately disabled in the preview to avoid stale focus and clipboard restore races. X11 retains its original path. KWin DBus callback authentication, script/daemon crash cleanup, clipboard race handling, and custom title support require further review before production release.
+Third-party sources: https://github.com/pns-sh/Exiled-Exchange-2-Wayland/tree/v0.15.8-4 ; https://github.com/ReimuNotMoe/ydotool/tree/57ba7d0af525e82da2de0e275d169477f293b197 ; https://launchpad.net/ubuntu/+source/wl-clipboard (Ubuntu 24.04 package; exact version recorded in artifact).

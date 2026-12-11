@@ -15,7 +15,8 @@ const electronRunner = (() => {
       if (handle) handle.kill()
       const args = ['.']
       if (process.platform === 'linux') {
-        args.unshift('--ozone-platform', 'x11')
+        const kdeWayland = !!process.env.WAYLAND_DISPLAY && (process.env.XDG_CURRENT_DESKTOP || '').toUpperCase().includes('KDE')
+        args.unshift(kdeWayland ? '--ozone-platform=wayland' : '--ozone-platform=x11')
       }
       handle = child_process.spawn(String(electron), args, {
         stdio: 'inherit'
@@ -36,7 +37,7 @@ const mainContext = await esbuild.context({
   bundle: true,
   minify: !isDev,
   platform: 'node',
-  external: ['electron', 'uiohook-napi', 'electron-overlay-window'],
+  external: ['electron', 'uiohook-napi', 'electron-overlay-window', 'dbus-next'],
   outfile: 'dist/main.js',
   define: {
     'process.env.STATIC': (isDev) ? '"../build/icons"' : '"."',

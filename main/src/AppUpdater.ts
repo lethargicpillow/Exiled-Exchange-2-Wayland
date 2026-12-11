@@ -74,6 +74,7 @@ export class AppUpdater {
   }
 
   private check = async () => {
+    if (process.argv.includes("--no-updates")) return;
     try {
       await autoUpdater.checkForUpdates();
     } catch {

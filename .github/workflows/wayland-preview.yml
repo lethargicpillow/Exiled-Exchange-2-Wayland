@@ -1,0 +1,56 @@
+name: KDE Wayland preview
+on:
+  push:
+    branches: [feature/kde-wayland]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: System build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config wl-clipboard libfuse2t64
+      - name: Build ydotool 1.0.4 from pinned source
+        run: |
+          git clone https://github.com/ReimuNotMoe/ydotool.git "$RUNNER_TEMP/ydotool"
+          git -C "$RUNNER_TEMP/ydotool" checkout 57ba7d0af525e82da2de0e275d169477f293b197
+          cmake -S "$RUNNER_TEMP/ydotool" -B "$RUNNER_TEMP/ydotool/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/ydotool/build" --parallel 2 --target ydotool ydotoold
+          sudo install -m 755 "$RUNNER_TEMP/ydotool/build/ydotool" "$RUNNER_TEMP/ydotool/build/ydotoold" /usr/local/bin/
+      - name: Renderer
+        working-directory: renderer
+        run: |
+          npm ci
+          npm run build
+          npm run test -- --run
+      - name: Main
+        working-directory: main
+        run: |
+          npm ci
+          npm run build
+          bash build/collect-linux-deps.sh
+          mkdir -p build/linux-bin/licenses
+          cp /usr/share/doc/wl-clipboard/copyright build/linux-bin/licenses/wl-clipboard.txt
+          git -C "$RUNNER_TEMP/ydotool" archive --format=tar.gz --prefix=ydotool-1.0.4/ HEAD > build/linux-bin/licenses/ydotool-1.0.4-source.tar.gz
+          dpkg-query -W wl-clipboard > build/linux-bin/licenses/wl-clipboard-version.txt
+          npm run package -- --linux AppImage --x64 --publish never
+      - name: Prepare artifact
+        run: |
+          mkdir -p artifacts
+          cp main/dist/*.AppImage artifacts/
+          cp main/package-lock.json artifacts/main-package-lock.json
+          cd artifacts
+          sha256sum *.AppImage > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ee2-0.16.5-wayland-preview
+          path: artifacts/
+          if-no-files-found: error
