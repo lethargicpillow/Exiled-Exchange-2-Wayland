@@ -1,17 +1,21 @@
 import path from "path";
 import { BrowserWindow, dialog, shell, Menu } from "electron";
-import {
-  OverlayController,
-  OVERLAY_WINDOW_OPTS,
-} from "electron-overlay-window";
+import { OVERLAY_WINDOW_OPTS } from "electron-overlay-window";
 import type { ServerEvents } from "../server";
 import type { Logger } from "../RemoteLogger";
 import type { GameWindow } from "./GameWindow";
+import { InputProxy } from "./InputProxy";
 
 export class OverlayWindow {
   public isInteractable = false;
   public wasUsedRecently = true;
   private window?: BrowserWindow;
+  // KDE Wayland only. See InputProxy for the rationale; in short, the main
+  // window is focusable:false (needed for visibility above PoE2's fullscreen
+  // Wayland surface), so we can't receive keyboard input directly. The proxy
+  // is an invisible focusable window that grabs Wayland keyboard focus on
+  // our behalf and forwards keystrokes into the main window via executeJavaScript.
+  private inputProxy?: InputProxy;
   private overlayKey: string = "Shift + Space";
   private isOverlayKeyUsed = false;
   private shouldShowOverlay = true;
@@ -40,9 +44,24 @@ export class OverlayWindow {
       this.syncWindowVisibility();
     });
 
+    // On KDE Wayland, electron-overlay-window's default Linux options leave
+    // the BrowserWindow focusable + with shadow + in taskbar. KWin appears
+    // to treat such windows as normal app windows and skips compositing
+    // them entirely when setIgnoreMouseEvents(true) is set. Match the
+    // settings the standalone wayland-probe used (which DID render visibly
+    // with click-through enabled) -- focusable:false, skipTaskbar:true,
+    // hasShadow:false.
+    const isLinux = this.poeWindow.isWayland;
     this.window = new BrowserWindow({
       icon: path.join(__dirname, process.env.STATIC!, "icon.png"),
       ...OVERLAY_WINDOW_OPTS,
+      ...(isLinux
+        ? {
+            focusable: false,
+            skipTaskbar: true,
+            hasShadow: false,
+          }
+        : {}),
       width: 800,
       height: 600,
       webPreferences: {
@@ -60,6 +79,11 @@ export class OverlayWindow {
       ]),
     );
 
+    // Create InputProxy for KDE Wayland keyboard input forwarding
+    if (isLinux && this.poeWindow.isWayland) {
+      this.inputProxy = new InputProxy(this.window, this.assertGameActive);
+    }
+
     this.window.webContents.on("before-input-event", this.handleExtraCommands);
     this.window.webContents.on(
       "did-attach-webview",
@@ -71,6 +95,27 @@ export class OverlayWindow {
     this.window.webContents.setWindowOpenHandler((details) => {
       shell.openExternal(details.url);
       return { action: "deny" };
+    });
+
+    // Surface renderer-side warnings/errors into the main log so they are
+    // diagnosable without attaching devtools. The console-message signature
+    // differs across Electron versions: old = (event, level, message, line,
+    // sourceId); new (Electron 36+) = (details) with {level, message,
+    // lineNumber, sourceId}. Handle both.
+    this.window.webContents.on("console-message", (...args: any[]) => {
+      let level: any, message: string, line: any, sourceId: any;
+      if (args.length === 1 && args[0] && typeof args[0] === "object") {
+        ({ level, message, lineNumber: line, sourceId } = args[0]);
+      } else {
+        [, level, message, line, sourceId] = args;
+      }
+      const isErr =
+        level === "error" || level === "warning" || level === 2 || level === 3;
+      if (isErr) {
+        this.logger.write(
+          `error [renderer:${level}] ${message} (${sourceId}:${line})`,
+        );
+      }
     });
   }
 
@@ -94,21 +139,26 @@ export class OverlayWindow {
   assertOverlayActive = () => {
     if (!this.isInteractable) {
       this.isInteractable = true;
-
-      this.onOverlayActive();
-
-      OverlayController.activateOverlay();
+      this.showOverlay();
+      this.poeWindow.activateOverlay();
       this.poeWindow.isActive = false;
+      // Show InputProxy so we can receive keyboard input on Wayland
+      this.inputProxy?.show();
+      // Pause KWin shortcut grabs so keys reach InputProxy for UI input
+      this.poeWindow.pauseShortcuts();
     }
   };
 
   assertGameActive = () => {
     if (this.isInteractable) {
       this.isInteractable = false;
-      OverlayController.focusTarget();
+      // Hide InputProxy first
+      this.inputProxy?.hide();
+      this.poeWindow.focusTarget();
       this.poeWindow.isActive = true;
-
-      this.onGameActive();
+      // Resume KWin shortcut grabs
+      this.poeWindow.resumeShortcuts();
+      this.syncWindowVisibility();
     }
   };
 
@@ -121,14 +171,11 @@ export class OverlayWindow {
     }
   };
 
-  updateOpts(
-    overlayKey: string,
-    windowTitle: string,
-    hideOverlayOnBlur: boolean,
-  ) {
+  updateOpts(overlayKey: string, windowTitle: string, hideOverlayOnBlur: boolean) {
     this.overlayKey = overlayKey;
-    this.poeWindow.attach(this.window, windowTitle);
     this.hideOverlayOnBlur = hideOverlayOnBlur;
+    this.poeWindow.attach(this.window, windowTitle);
+    this.syncWindowVisibility();
   }
 
   private handleExtraCommands = (
@@ -192,6 +239,11 @@ export class OverlayWindow {
   private handlePoeWindowActiveChange = (isActive: boolean) => {
     if (isActive && this.isInteractable) {
       this.isInteractable = false;
+      // PoE2 reclaimed focus by other means (e.g. user clicked game area).
+      // Hide InputProxy if it was showing.
+      this.inputProxy?.hide();
+      // Resume KWin shortcut grabs
+      this.poeWindow.resumeShortcuts();
     }
     this.server.sendEventTo("broadcast", {
       name: "MAIN->OVERLAY::focus-change",
@@ -207,11 +259,7 @@ export class OverlayWindow {
 
   private syncWindowVisibility() {
     if (!this.window || !this.hideOverlayOnBlur) return;
-
-    if (
-      this.isInteractable ||
-      (this.shouldShowOverlay && this.poeWindow.isActive)
-    ) {
+    if (this.isInteractable || (this.shouldShowOverlay && this.poeWindow.isActive)) {
       this.showOverlay();
     } else if (this.window.isVisible()) {
       this.window.hide();
@@ -219,18 +267,9 @@ export class OverlayWindow {
   }
 
   private showOverlay() {
-    if (!this.window || this.window.isVisible() || !this.hideOverlayOnBlur)
-      return;
-
+    if (!this.window || this.window.isVisible()) return;
+    if (!this.hideOverlayOnBlur && !this.poeWindow.isWayland) return;
     this.window.showInactive();
-    this.window.setAlwaysOnTop(true, "screen-saver");
-  }
-
-  private onGameActive() {
-    this.syncWindowVisibility();
-  }
-
-  private onOverlayActive() {
-    this.showOverlay();
+    if (!this.poeWindow.isWayland) this.window.setAlwaysOnTop(true, "screen-saver");
   }
 }

@@ -1,8 +1,10 @@
 "use strict";
 
-import { app, systemPreferences } from "electron";
+import { app, dialog, systemPreferences } from "electron";
 import { uIOhook } from "uiohook-napi";
 import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
 import { startServer, eventPipe, server } from "./server";
 import { Logger } from "./RemoteLogger";
 import { GameWindow } from "./windowing/GameWindow";
@@ -16,6 +18,14 @@ import { GameLogWatcher } from "./host-files/GameLogWatcher";
 import { HttpProxy } from "./proxy";
 import { installExtension, VUEJS_DEVTOOLS } from "electron-devtools-installer";
 import { FileWriter } from "./host-files/FileWriter";
+import { isKdeWayland } from "./windowing/WaylandTracker";
+import { YdotooldManager } from "./linux/YdotooldManager";
+
+if (isKdeWayland()) {
+  const previewData = path.join(app.getPath("appData"), "exiled-exchange-2-wayland-preview");
+  fs.mkdirSync(previewData, { recursive: true });
+  app.setPath("userData", previewData);
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.exit();
@@ -26,6 +36,7 @@ if (process.platform !== "darwin") {
 }
 app.enableSandbox();
 let tray: AppTray;
+let ydotooldManager: YdotooldManager | null = null;
 
 (async () => {
   if (process.platform === "darwin") {
@@ -65,8 +76,60 @@ let tray: AppTray;
   app.on("ready", async () => {
     tray = new AppTray(eventPipe);
     const logger = new Logger(eventPipe);
+
+    // Start the bundled ydotoold daemon on KDE Wayland.
+    // All binaries (ydotool, ydotoold, wl-copy, wl-paste) are bundled
+    // in the AppImage. The only thing the user may need is /dev/uinput
+    // write permission (input group membership).
+    if (isKdeWayland()) {
+      ydotooldManager = new YdotooldManager(logger);
+      const status = await ydotooldManager.start();
+
+      if (status !== "started") {
+        const result = dialog.showMessageBoxSync({
+          type: "warning",
+          title: "Input Permission Required",
+          message:
+            "Exiled Exchange 2 needs access to /dev/uinput for keyboard " +
+            "input on Wayland.\n\n" +
+            "Check /dev/uinput access and the daemon log. For a temporary test:\n\n" +
+            "  sudo modprobe uinput\n" +
+            "  sudo setfacl -m u:$USER:rw /dev/uinput\n\n" +
+            "Item copying is unavailable without a working daemon.",
+          buttons: ["Continue Anyway", "Exit"],
+        });
+        if (result === 1) {
+          app.quit();
+          return;
+        }
+      }
+
+      // Clean up ydotoold on exit
+      app.on("will-quit", () => {
+        ydotooldManager?.stop();
+      });
+    }
+
     const gameConfig = new GameConfig(eventPipe, logger);
-    const poeWindow = new GameWindow();
+    const poeWindow = new GameWindow(logger);
+
+    // On quit (auto-quit when PoE2 closes, or via the tray), unload the
+    // KWin tracker script + clear its global shortcut registrations first,
+    // so a dead script doesn't keep swallowing Ctrl+D / Shift+Space. Async
+    // cleanup needs preventDefault; cap it so we never hang on exit.
+    let cleanedUp = false;
+    app.on("before-quit", (event) => {
+      if (cleanedUp) return;
+      event.preventDefault();
+      const finish = () => {
+        cleanedUp = true;
+        app.quit();
+      };
+      Promise.race([
+        poeWindow.dispose(),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]).then(finish, finish);
+    });
     const appUpdater = new AppUpdater(eventPipe);
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const _httpProxy = new HttpProxy(server, logger);
@@ -104,11 +167,7 @@ let tray: AppTray;
         eventPipe.onEventAnyClient(
           "CLIENT->MAIN::update-host-config",
           (cfg) => {
-            overlay.updateOpts(
-              cfg.overlayKey,
-              cfg.windowTitle,
-              cfg.hideOverlayOnBlur,
-            );
+            overlay.updateOpts(cfg.overlayKey, cfg.windowTitle, cfg.hideOverlayOnBlur);
             shortcuts.updateActions(
               cfg.shortcuts,
               cfg.stashScroll,
@@ -124,8 +183,10 @@ let tray: AppTray;
             fileWriter.restart(cfg.libraryAlpha, cfg.libraryOutputPath);
           },
         );
-        uIOhook.start();
-        console.log("uIOhook started");
+        if (!isKdeWayland()) {
+          uIOhook.start();
+          console.log("uIOhook started");
+        }
         const port = await startServer(appUpdater, logger);
         // TODO: move up (currently crashes)
         logger.write(`info ${os.type()} ${os.release} / v${app.getVersion()}`);

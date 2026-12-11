@@ -3,10 +3,12 @@ import { uIOhook, UiohookKey, UiohookWheelEvent } from "uiohook-napi";
 import {
   isModKey,
   KeyToElectron,
-  mergeTwoHotkeys,
 } from "../../../ipc/KeyToCode";
+import { keyTapByName, keyToggleByName, keyTapWithModsByName } from "./InputSynth";
+import { debug } from "../debug";
 import { typeInChat, stashSearch } from "./text-box";
 import { WidgetAreaTracker } from "../windowing/WidgetAreaTracker";
+import { isKdeWayland } from "../windowing/WaylandTracker";
 import { HostClipboard } from "./HostClipboard";
 import { OcrWorker } from "../vision/link-main";
 import type { ShortcutAction } from "../../../ipc/types";
@@ -16,17 +18,41 @@ import type { GameWindow } from "../windowing/GameWindow";
 import type { GameConfig } from "../host-files/GameConfig";
 import type { ServerEvents } from "../server";
 
-type UiohookKeyT = keyof typeof UiohookKey;
 const UiohookToName = Object.fromEntries(
   Object.entries(UiohookKey).map(([k, v]) => [v, k]),
 );
 
+// On Linux we dispatch from the WaylandTracker's KWin script (via DBus),
+// which calls `registerShortcut(...)` at the compositor level. That is the
+// only way Ctrl+letter combos reach the app under KDE Wayland -- KWin filters
+// them out of the XWayland pipeline otherwise. Electron's globalShortcut
+// (XGrabKey-based) sees nothing. Side-effect: PoE2 does not see the key
+// either, since KWin treats it as a compositor-claimed shortcut.
+const USE_COMPOSITOR_HOTKEYS = isKdeWayland();
+
+// Convert Qt format shortcuts ("Ctrl+D") to internal format ("Ctrl + D")
+function electronToInternal(shortcut: string): string {
+  return shortcut
+    .split("+")
+    .map((s) => s.trim())
+    .join(" + ");
+}
+
 export class Shortcuts {
   private actions: ShortcutAction[] = [];
+  private actionByShortcut = new Map<string, ShortcutAction>();
   private stashScroll = false;
   private logKeys = false;
   private areaTracker: WidgetAreaTracker;
   private clipboard: HostClipboard;
+  // KDE Wayland re-entrancy guard for the price-check copy. KWin delivers a
+  // held global hotkey (Ctrl+D) as an auto-repeat stream. The first fire
+  // copies the item and opens the overlay (which grabs keyboard focus via the
+  // InputProxy); a second fire arriving before that settles synthesizes
+  // another Ctrl+C that now lands on the focused InputProxy instead of PoE2 --
+  // diverting the copy and bouncing focus so the panel "opens then vanishes".
+  // While a copy is in flight we drop further copy triggers.
+  private copyItemInFlight = false;
 
   static async create(
     logger: Logger,
@@ -60,6 +86,7 @@ export class Shortcuts {
 
     this.poeWindow.on("active-change", (isActive) => {
       process.nextTick(() => {
+        if (USE_COMPOSITOR_HOTKEYS && this.overlay.isInteractable) return;
         if (isActive === this.poeWindow.isActive) {
           if (isActive) {
             this.register();
@@ -71,7 +98,7 @@ export class Shortcuts {
     });
 
     this.server.onEventAnyClient("CLIENT->MAIN::user-action", (e) => {
-      if (e.action === "stash-search") {
+      if (e.action === "stash-search" && !USE_COMPOSITOR_HOTKEYS) {
         stashSearch(e.text, this.clipboard, this.overlay);
       }
     });
@@ -81,6 +108,31 @@ export class Shortcuts {
       const pressed = eventToString(e);
       this.logger.write(`debug [Shortcuts] Keydown ${pressed}`);
     });
+
+    if (USE_COMPOSITOR_HOTKEYS) {
+      const lastHotkeyAt = new Map<string, number>();
+      this.poeWindow.onHotkey((shortcut) => {
+        // KWin emits the shortcut in Qt format ("Ctrl+D"); our action map is
+        // keyed on the app's internal format ("Ctrl + D").
+        const internal = electronToInternal(shortcut);
+        debug(
+          `[Shortcuts] kwin-hotkey shortcut="${shortcut}" internal="${internal}" isActive=${this.poeWindow.isActive} hit=${this.actionByShortcut.has(internal)}`,
+        );
+        if (!this.poeWindow.isActive) return;
+        // SAFETY/debounce: KWin can deliver a held global shortcut as a rapid
+        // repeat stream. Every fire synthesizes modifier keys via ydotool;
+        // unthrottled, overlapping batches previously latched a stuck modifier
+        // that locked the whole keyboard. Ignore repeats of the same shortcut
+        // within 350ms so a held combo fires at most once.
+        const now = Date.now();
+        if (now - (lastHotkeyAt.get(internal) ?? 0) < 350) return;
+        lastHotkeyAt.set(internal, now);
+        const entry = this.actionByShortcut.get(internal);
+        if (!entry || entry.action.type === "test-only") return;
+        this.runAction(entry);
+      });
+    }
+
     uIOhook.on("keyup", (e) => {
       if (!this.logKeys) return;
       this.logger.write(
@@ -95,9 +147,9 @@ export class Shortcuts {
 
       if (!isStashArea(e, this.poeWindow)) {
         if (e.rotation > 0) {
-          uIOhook.keyTap(UiohookKey.ArrowRight);
+          keyTapByName("ArrowRight");
         } else if (e.rotation < 0) {
-          uIOhook.keyTap(UiohookKey.ArrowLeft);
+          keyTapByName("ArrowLeft");
         }
       }
     });
@@ -156,108 +208,196 @@ export class Shortcuts {
         allShortcuts.add(action.shortcut);
       }
     }
+    if (USE_COMPOSITOR_HOTKEYS) {
+      // Preview: chat/stash injection needs separate focus/clipboard acceptance.
+      actions = actions.filter(({ action }) => action.type !== "paste-in-chat" && action.type !== "stash-search");
+    }
     this.actions = actions.filter(
       (action) =>
         !duplicates.has(action.shortcut) ||
         action.action.type === "toggle-overlay",
     );
+
+    // Build the lookup map for compositor hotkey dispatch
+    this.actionByShortcut.clear();
+    for (const entry of this.actions) {
+      this.actionByShortcut.set(entry.shortcut, entry);
+    }
+
+    // Apply the new shortcut list to the compositor immediately. Without this,
+    // a hotkey changed in Settings only updated the in-memory action map; the
+    // KWin registration was refreshed solely on a focus-change register(),
+    // which on Wayland replays the stale paused list and never picks up the new
+    // binding ("changed it but nothing opens"). setShortcuts() handles both
+    // states correctly: in-game it reloads the KWin script now; while the
+    // overlay is open (shortcuts paused) it stashes into the paused list so
+    // resumeShortcuts() applies the new binding on close.
+    if (USE_COMPOSITOR_HOTKEYS && (this.poeWindow.isActive || this.overlay.isInteractable)) {
+      this.register();
+    }
+  }
+
+  private runAction(entry: ShortcutAction) {
+    if (this.logKeys) {
+      this.logger.write(`debug [Shortcuts] Action type: ${entry.action.type}`);
+    }
+
+    if (!USE_COMPOSITOR_HOTKEYS && entry.keepModKeys) {
+      const nonModKey = entry.shortcut
+        .split(" + ")
+        .filter((key) => !isModKey(key))[0];
+      keyToggleByName(nonModKey, "up");
+    } else if (!USE_COMPOSITOR_HOTKEYS) {
+      entry.shortcut
+        .split(" + ")
+        .reverse()
+        .forEach((key) => {
+          keyToggleByName(key, "up");
+        });
+    }
+
+    if (entry.action.type === "toggle-overlay") {
+      this.areaTracker.removeListeners();
+      this.overlay.toggleActiveState();
+    } else if (entry.action.type === "paste-in-chat") {
+      typeInChat(entry.action.text, entry.action.send, this.clipboard);
+    } else if (entry.action.type === "trigger-event") {
+      this.server.sendEventTo("broadcast", {
+        name: "MAIN->CLIENT::widget-action",
+        payload: { target: entry.action.target },
+      });
+    } else if (entry.action.type === "stash-search") {
+      stashSearch(entry.action.text, this.clipboard, this.overlay);
+    } else if (entry.action.type === "copy-item") {
+      const { action } = entry;
+
+      // KDE Wayland re-entrancy guards (see copyItemInFlight field comment):
+      //   1. If the overlay already holds keyboard focus, the game can't
+      //      receive a synthesized Ctrl+C -- it would land on our InputProxy
+      //      and bounce focus. This is a stable state check, not a timer.
+      //   2. While a copy is still polling the clipboard, drop overlapping
+      //      triggers (held-key auto-repeat) so we don't fire redundant synths.
+      if (isKdeWayland()) {
+        if (this.overlay.isInteractable || this.copyItemInFlight) return;
+        this.copyItemInFlight = true;
+      }
+      const releaseCopyLock = () => {
+        this.copyItemInFlight = false;
+      };
+
+      // On Wayland, screen.getCursorScreenPoint() returns frozen coords.
+      // Use the WaylandTracker's cursor position instead.
+      const pressPosition =
+        this.poeWindow.getCursorPoint() ?? screen.getCursorScreenPoint();
+
+      // Set once the clipboard yields an item, so the auto-retry below stops.
+      let copied = false;
+      let copyFinished = false;
+
+      this.clipboard
+        .readItemText()
+        .then((clipboard) => {
+          copied = true;
+          this.areaTracker.removeListeners();
+          this.server.sendEventTo("last-active", {
+            name: "MAIN->CLIENT::item-text",
+            payload: {
+              target: action.target,
+              clipboard,
+              position: pressPosition,
+              focusOverlay: Boolean(action.focusOverlay),
+            },
+          });
+          if (isKdeWayland()) {
+            // On KDE Wayland the overlay window is only actually visible while
+            // it's active; a click-through overlay doesn't render its panel.
+            // The original gate (focusOverlay && wasUsedRecently) is false when
+            // the price-check is triggered from the game, so the panel stayed
+            // hidden until the user manually toggled the overlay (Shift+Space).
+            // Activate it here so the price-check shows immediately.
+            this.overlay.assertOverlayActive();
+          } else if (action.focusOverlay && this.overlay.wasUsedRecently) {
+            this.overlay.assertOverlayActive();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { copyFinished = true; releaseCopyLock(); });
+
+      const pressedModKeys = entry.keepModKeys
+        ? entry.shortcut.split(" + ").filter((key) => isModKey(key))
+        : undefined;
+
+      if (isKdeWayland()) {
+        // The synthesized Ctrl+C occasionally doesn't land on PoE2 on the
+        // first try (focus/timing right after a previous overlay close), so
+        // the clipboard stays empty and the panel never opens -- the user
+        // learned to "press Ctrl+D a few times". Do those retries ourselves:
+        // re-synth the copy until the clipboard yields an item (copied) or the
+        // overlay has taken focus, up to a handful of tries. The interval must
+        // exceed one ydotool batch (~600ms, now serialized) so a retry never
+        // queues behind an in-flight batch; a successful copy lands and
+        // resolves well before the first interval elapses, so this only ever
+        // fires again when a copy genuinely missed.
+        const COPY_RETRIES = 3;
+        const COPY_RETRY_MS = 650;
+        const trySynthCopy = (attempt: number) => {
+          if (copied || copyFinished || this.overlay.isInteractable || !this.poeWindow.isActive) return;
+          pressKeysToCopyItemText(pressedModKeys, this.gameConfig.showModsKey);
+          if (attempt + 1 < COPY_RETRIES) {
+            setTimeout(() => {
+              trySynthCopy(attempt + 1);
+            }, COPY_RETRY_MS);
+          }
+        };
+        trySynthCopy(0);
+      } else {
+        pressKeysToCopyItemText(pressedModKeys, this.gameConfig.showModsKey);
+      }
+    } else if (
+      entry.action.type === "ocr-text" &&
+      entry.action.target === "heist-gems"
+    ) {
+      if (process.platform !== "win32") return;
+
+      const { action } = entry;
+      const pressTime = Date.now();
+      const imageData = this.poeWindow.screenshot();
+      this.ocrWorker
+        .findHeistGems({
+          width: this.poeWindow.bounds.width,
+          height: this.poeWindow.bounds.height,
+          data: imageData,
+        })
+        .then((result) => {
+          this.server.sendEventTo("last-active", {
+            name: "MAIN->CLIENT::ocr-text",
+            payload: {
+              target: action.target,
+              pressTime,
+              ocrTime: result.elapsed,
+              paragraphs: result.recognized.map((p) => p.text),
+            },
+          });
+        })
+        .catch(() => {});
+    }
   }
 
   private register() {
+    if (USE_COMPOSITOR_HOTKEYS) {
+      // On Linux, register shortcuts via KWin compositor
+      const shortcutStrings = this.actions
+        .map((entry) => shortcutToElectron(entry.shortcut))
+        .filter((s) => s.length > 0);
+      this.poeWindow.setShortcuts(shortcutStrings);
+      return;
+    }
+
     for (const entry of this.actions) {
       const isOk = globalShortcut.register(
         shortcutToElectron(entry.shortcut),
         () => {
-          if (this.logKeys) {
-            this.logger.write(
-              `debug [Shortcuts] Action type: ${entry.action.type}`,
-            );
-          }
-
-          if (entry.keepModKeys) {
-            const nonModKey = entry.shortcut
-              .split(" + ")
-              .filter((key) => !isModKey(key))[0];
-            uIOhook.keyToggle(UiohookKey[nonModKey as UiohookKeyT], "up");
-          } else {
-            entry.shortcut
-              .split(" + ")
-              .reverse()
-              .forEach((key) => {
-                uIOhook.keyToggle(UiohookKey[key as UiohookKeyT], "up");
-              });
-          }
-
-          if (entry.action.type === "toggle-overlay") {
-            this.areaTracker.removeListeners();
-            this.overlay.toggleActiveState();
-          } else if (entry.action.type === "paste-in-chat") {
-            typeInChat(entry.action.text, entry.action.send, this.clipboard);
-          } else if (entry.action.type === "trigger-event") {
-            this.server.sendEventTo("broadcast", {
-              name: "MAIN->CLIENT::widget-action",
-              payload: { target: entry.action.target },
-            });
-          } else if (entry.action.type === "stash-search") {
-            stashSearch(entry.action.text, this.clipboard, this.overlay);
-          } else if (entry.action.type === "copy-item") {
-            const { action } = entry;
-
-            const pressPosition = screen.getCursorScreenPoint();
-
-            this.clipboard
-              .readItemText()
-              .then((clipboard) => {
-                this.areaTracker.removeListeners();
-                this.server.sendEventTo("last-active", {
-                  name: "MAIN->CLIENT::item-text",
-                  payload: {
-                    target: action.target,
-                    clipboard,
-                    position: pressPosition,
-                    focusOverlay: Boolean(action.focusOverlay),
-                  },
-                });
-                if (action.focusOverlay && this.overlay.wasUsedRecently) {
-                  this.overlay.assertOverlayActive();
-                }
-              })
-              .catch(() => {});
-
-            pressKeysToCopyItemText(
-              entry.keepModKeys
-                ? entry.shortcut.split(" + ").filter((key) => isModKey(key))
-                : undefined,
-              this.gameConfig.showModsKey,
-            );
-          } else if (
-            entry.action.type === "ocr-text" &&
-            entry.action.target === "heist-gems"
-          ) {
-            if (process.platform !== "win32") return;
-
-            const { action } = entry;
-            const pressTime = Date.now();
-            const imageData = this.poeWindow.screenshot();
-            this.ocrWorker
-              .findHeistGems({
-                width: this.poeWindow.bounds.width,
-                height: this.poeWindow.bounds.height,
-                data: imageData,
-              })
-              .then((result) => {
-                this.server.sendEventTo("last-active", {
-                  name: "MAIN->CLIENT::ocr-text",
-                  payload: {
-                    target: action.target,
-                    pressTime,
-                    ocrTime: result.elapsed,
-                    paragraphs: result.recognized.map((p) => p.text),
-                  },
-                });
-              })
-              .catch(() => {});
-          }
+          this.runAction(entry);
         },
       );
 
@@ -274,6 +414,10 @@ export class Shortcuts {
   }
 
   private unregister() {
+    if (USE_COMPOSITOR_HOTKEYS) {
+      this.poeWindow.setShortcuts([]);
+      return;
+    }
     globalShortcut.unregisterAll();
   }
 }
@@ -282,33 +426,46 @@ function pressKeysToCopyItemText(
   pressedModKeys: string[] = [],
   showModsKey: string,
 ) {
-  showModsKey = "Ctrl";
-
-  let keys = mergeTwoHotkeys("Ctrl + C", showModsKey).split(" + ");
+  // PoE2 copies the full item (including mod tiers) with a plain Ctrl+C. Unlike
+  // PoE1 it has no Ctrl+Alt+C "advanced copy" -- merging the show-mods key (Alt)
+  // yields a combo PoE2 doesn't treat as copy, so nothing reaches the clipboard
+  // and the price-check stays empty. Use a plain Ctrl+C.
+  void showModsKey;
+  if (isKdeWayland()) {
+    keyTapWithModsByName("C", ["Ctrl"]);
+    return;
+  }
+  let keys = ["Ctrl", "C"];
   keys = keys.filter((key) => key !== "C");
-  if (process.platform !== "darwin") {
+  if (process.platform !== "darwin" && !isKdeWayland()) {
     // On non-Mac platforms, don't toggle keys that are already being pressed.
     //
     // For unknown reasons, we need to toggle pressed keys on Mac for advanced
     // mod descriptions to be copied. You can test this by setting the shortcut
     // to "Alt + any letter". They'll work with this line, but not if it's
     // commented out.
+    //
+    // EXCEPTION (KDE Wayland): the hotkey arrives via a KWin global shortcut,
+    // which consumes the physical key combo -- so the held modifier (e.g. Ctrl)
+    // is NOT reliably down when we synthesize the copy. Keep all modifiers so
+    // we emit a complete Ctrl(+Alt)+C ourselves via ydotool; the InputSynth
+    // batch holds them across the C tap and releases them at the batch end.
     keys = keys.filter((key) => !pressedModKeys.includes(key));
   }
 
   for (const key of keys) {
-    uIOhook.keyToggle(UiohookKey[key as UiohookKeyT], "down");
+    keyToggleByName(key, "down");
   }
 
   // finally press `C` to copy text
-  uIOhook.keyTap(UiohookKey.C);
+  keyTapByName("C");
 
   // Timeout to enforce release of keys
   // Game was dropping the release inputs for some reason
   setTimeout(() => {
     keys.reverse();
     for (const key of keys) {
-      uIOhook.keyToggle(UiohookKey[key as UiohookKeyT], "up");
+      keyToggleByName(key, "up");
     }
   }, 10);
 }
