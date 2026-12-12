@@ -1,7 +1,7 @@
-name: KDE Wayland preview
+name: Dependency candidate (not release)
 on:
   push:
-    branches: [feature/kde-wayland]
+    branches: [hardening/dependency-candidate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - name: Resolve candidate lockfiles
+        run: node main/build/resolve-dependency-candidate.mjs
       - name: System build dependencies
         run: |
           sudo apt-get update
@@ -73,11 +75,14 @@ jobs:
           mkdir -p artifacts
           cp main/dist/*.AppImage artifacts/
           cp main/package-lock.json artifacts/main-package-lock.json
+          cp main/package.json artifacts/main-package.json
+          cp renderer/package-lock.json artifacts/renderer-package-lock.json
+          cp renderer/package.json artifacts/renderer-package.json
           cp "$RUNNER_TEMP/main-audit.json" "$RUNNER_TEMP/renderer-audit.json" artifacts/
           cd artifacts
           sha256sum *.AppImage > SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
-          name: ee2-0.16.5-wayland-preview
+          name: ee2-dependency-candidate-NOT-FOR-RELEASE
           path: artifacts/
           if-no-files-found: error
