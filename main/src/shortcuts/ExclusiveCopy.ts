@@ -4,7 +4,12 @@ export class ExclusiveCopy {
   private active?: Promise<void>;
   private stopping = false;
   private disabled = false;
-  constructor(private runner: Runner, private report: (message: string) => void) {}
+  private readonly runner: Runner;
+  private readonly report: (message: string) => void;
+  constructor(runner: Runner, report: (message: string) => void) {
+    this.runner = runner;
+    this.report = report;
+  }
 
   run(stillValid: () => boolean, delay: number): Promise<void> {
     if (this.stopping || this.disabled) return Promise.reject(new Error("Wayland input disabled"));
