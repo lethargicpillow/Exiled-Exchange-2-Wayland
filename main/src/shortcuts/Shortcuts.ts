@@ -84,15 +84,21 @@ export class Shortcuts {
     this.areaTracker = new WidgetAreaTracker(server, overlay);
     this.clipboard = new HostClipboard(logger);
 
+    let focusTimer: ReturnType<typeof setTimeout> | undefined;
     this.poeWindow.on("active-change", (isActive) => {
+      if (USE_COMPOSITOR_HOTKEYS) {
+        clearTimeout(focusTimer);
+        if (this.overlay.isInteractable) return;
+        if (isActive) this.register();
+        else focusTimer = setTimeout(() => {
+          if (!this.poeWindow.isActive && !this.overlay.isInteractable) this.unregister();
+        }, 250);
+        return;
+      }
       process.nextTick(() => {
-        if (USE_COMPOSITOR_HOTKEYS && this.overlay.isInteractable) return;
         if (isActive === this.poeWindow.isActive) {
-          if (isActive) {
-            this.register();
-          } else {
-            this.unregister();
-          }
+          if (isActive) this.register();
+          else this.unregister();
         }
       });
     });
@@ -295,7 +301,15 @@ export class Shortcuts {
           releaseCopyLock();
           return;
         }
-        this.clipboard.readItemText()
+        const pressedModKeys = entry.keepModKeys
+          ? entry.shortcut.split(" + ").filter((key) => isModKey(key))
+          : undefined;
+        this.clipboard.readItemText(() => {
+          if (isKdeWayland() && (!this.poeWindow.isActive || this.overlay.isInteractable)) {
+            throw new Error("Game lost focus during clipboard preparation");
+          }
+          pressKeysToCopyItemText(pressedModKeys, this.gameConfig.showModsKey);
+        })
           .then((clipboard) => {
             debug("[Shortcuts] item clipboard received");
             this.areaTracker.removeListeners();
@@ -312,12 +326,8 @@ export class Shortcuts {
               this.overlay.assertOverlayActive();
             }
           })
-          .catch(() => debug("[Shortcuts] item clipboard not received"))
+          .catch((err) => debug("[Shortcuts] item clipboard not received:", String(err)))
           .finally(releaseCopyLock);
-        const pressedModKeys = entry.keepModKeys
-          ? entry.shortcut.split(" + ").filter((key) => isModKey(key))
-          : undefined;
-        pressKeysToCopyItemText(pressedModKeys, this.gameConfig.showModsKey);
       };
       // The physical shortcut's Ctrl/Shift release can cancel the virtual
       // modifier before C reaches Wine. Delay a single copy attempt, avoid

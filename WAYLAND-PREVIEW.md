@@ -16,3 +16,6 @@ Third-party sources: https://github.com/pns-sh/Exiled-Exchange-2-Wayland/tree/v0
 
 ## Preview 2
 Experimental focusable overlay with a unique title; hidden outside interaction, no InputProxy. Settings tray opens the browser rather than a modal dialog. A single delayed Ctrl+C attempt replaces retries. EE2_DEBUG=1 enables logs; EE2_COPY_DELAY_MS can vary the delay (default 350). Timing changes are hypotheses, not runtime-confirmed fixes. This preview intentionally sacrifices passive overlay visibility pending a reliable input region implementation.
+
+## Preview 3
+Build wl-clipboard 2.3.0 from pinned source with ext-data-control and remove the regular clipboard popup fallback. Require generated ext-data-control support at build time. Debounce temporary game focus loss, skip identical shortcut sets, stop blind clipboard nudges, log clipboard command failures, and synthesize only after clipboard preparation. Runtime validation still required; no assertion that Ctrl delivery has been fixed. Patched wl-clipboard and protocol sources are included in the AppImage.

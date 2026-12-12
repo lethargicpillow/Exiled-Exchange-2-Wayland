@@ -17,7 +17,7 @@ jobs:
       - name: System build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake pkg-config wl-clipboard libfuse2t64
+          sudo apt-get install -y cmake pkg-config meson ninja-build libwayland-dev libwayland-bin libfuse2t64
       - name: Build ydotool 1.0.4 from pinned source
         run: |
           git clone https://github.com/ReimuNotMoe/ydotool.git "$RUNNER_TEMP/ydotool"
@@ -25,6 +25,22 @@ jobs:
           cmake -S "$RUNNER_TEMP/ydotool" -B "$RUNNER_TEMP/ydotool/build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/ydotool/build" --parallel 2 --target ydotool ydotoold
           sudo install -m 755 "$RUNNER_TEMP/ydotool/build/ydotool" "$RUNNER_TEMP/ydotool/build/ydotoold" /usr/local/bin/
+      - name: Build focus-free wl-clipboard 2.3.0
+        run: |
+          git clone https://github.com/wayland-mirror/wayland-protocols.git "$RUNNER_TEMP/wayland-protocols"
+          git -C "$RUNNER_TEMP/wayland-protocols" checkout 6bcf87d9c17a36bb56943efeb4cbb851bd3734b8
+          meson setup "$RUNNER_TEMP/protocol-build" "$RUNNER_TEMP/wayland-protocols" --prefix=/usr/local -Dtests=false --wrap-mode=nodownload
+          sudo meson install -C "$RUNNER_TEMP/protocol-build"
+          git clone https://github.com/bugaevc/wl-clipboard.git "$RUNNER_TEMP/wl-clipboard"
+          git -C "$RUNNER_TEMP/wl-clipboard" checkout 67a7b937895bceec1ae5ccebb10216f63f70ca1b
+          git -C "$RUNNER_TEMP/wl-clipboard" apply "$GITHUB_WORKSPACE/main/build/wl-clipboard-no-popup.patch"
+          pkg-config --atleast-version=1.39 wayland-protocols
+          meson setup "$RUNNER_TEMP/clipboard-build" "$RUNNER_TEMP/wl-clipboard" --prefix=/usr/local --wrap-mode=nodownload
+          grep -Eq '^#define HAVE_EXT_DATA_CONTROL([[:space:]]|$)' "$RUNNER_TEMP/clipboard-build/src/config.h"
+          meson compile -C "$RUNNER_TEMP/clipboard-build"
+          sudo install -m 755 "$RUNNER_TEMP/clipboard-build/src/wl-copy" "$RUNNER_TEMP/clipboard-build/src/wl-paste" /usr/local/bin/
+          wl-copy --version
+          wl-paste --version
       - name: Renderer
         working-directory: renderer
         run: |
@@ -38,9 +54,11 @@ jobs:
           npm run build
           bash build/collect-linux-deps.sh
           mkdir -p build/linux-bin/licenses
-          cp /usr/share/doc/wl-clipboard/copyright build/linux-bin/licenses/wl-clipboard.txt
+          git -C "$RUNNER_TEMP/wl-clipboard" archive --format=tar.gz --prefix=wl-clipboard-2.3.0/ HEAD > build/linux-bin/licenses/wl-clipboard-2.3.0-source.tar.gz
+          cp build/wl-clipboard-no-popup.patch build/linux-bin/licenses/
+          git -C "$RUNNER_TEMP/wayland-protocols" archive --format=tar.gz --prefix=wayland-protocols-1.39/ HEAD > build/linux-bin/licenses/wayland-protocols-1.39-source.tar.gz
           git -C "$RUNNER_TEMP/ydotool" archive --format=tar.gz --prefix=ydotool-1.0.4/ HEAD > build/linux-bin/licenses/ydotool-1.0.4-source.tar.gz
-          dpkg-query -W wl-clipboard > build/linux-bin/licenses/wl-clipboard-version.txt
+          build/linux-bin/wl-paste --version > build/linux-bin/licenses/wl-clipboard-version.txt
           npm run package -- --linux AppImage --x64 --publish never
       - name: Prepare artifact
         run: |

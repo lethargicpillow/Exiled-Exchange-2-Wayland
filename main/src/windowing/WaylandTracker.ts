@@ -570,6 +570,7 @@ export class WaylandTracker extends EventEmitter {
       return;
     }
 
+    if (JSON.stringify(this._shortcuts) === JSON.stringify(shortcuts)) return;
     this._shortcuts = shortcuts;
     await this._loadKwinScript(shortcuts);
   }
