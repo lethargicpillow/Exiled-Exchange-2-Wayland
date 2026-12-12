@@ -34,6 +34,7 @@ const route = useRoute()
         </template>
       </nav>
       <article class="w-3/4 ml-8 markdown-body">
+        <p class="border p-2 text-sm">Independent KDE Wayland preview. Much of this documentation is inherited from upstream EE2 v0.16.5 and may describe unavailable features. See <a href="https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland#kde-plasma-6--wayland">the fork README</a> for current support and limitations.</p>
         <Content />
       </article>
     </div>

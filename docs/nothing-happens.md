@@ -2,6 +2,9 @@
 title: Nothing happens when I try to price check
 ---
 
+> **KDE Wayland fork:** On native KDE Wayland, this port uses Ctrl+C and the bundled focus-free wl-clipboard path. First test Ctrl+C directly on an item, confirm uinput permission, keep the cursor on the item, and inspect EE2_DEBUG logs for KWin focus, hotkey, clipboard and activation. The advanced-copy troubleshooting below describes the upstream backend.
+
+
 # Nothing happens when I try to price check
 
 To understand why nothing is happening, you need to open the logs.

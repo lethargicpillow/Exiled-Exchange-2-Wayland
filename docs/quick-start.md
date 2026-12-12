@@ -2,6 +2,9 @@
 title: Quick Start
 ---
 
+> **KDE Wayland fork:** Use the hotkeys configured in Settings, keep the cursor over the item until capture completes, and use Escape to return to the game. Chat/stash-search synthesis, passive overlay, hold-Alt visibility and stash scrolling are not supported in this preview. The instructions below describe original EE2 behaviour.
+
+
 #### First of all, how does it work? {:style="margin-top: 0;"}
 
 When you press `Ctrl + C` Path of Exile 2 copies the item's text (under cursor, if any) to the clipboard.

@@ -2,6 +2,9 @@
 title: FAQ
 ---
 
+> **KDE Wayland fork:** Use tray → Settings/League to open settings in an authenticated browser session. Automatic updates are disabled; use the fork Releases page. No approval or guarantee against sanctions by GGG is claimed.
+
+
 - **Where can I change settings, league?**
 
   Open Path of Exile 2 and press overlay key `Shift + Space`. Click on the button with cog icon there.
@@ -14,9 +17,7 @@ title: FAQ
 
 - **Is this app approved by GGG? Can I get banned for using it?**
 
-  There are no approved apps created by community. If app complies with the [game ToS](https://www.pathofexile.com/legal/terms-of-use-and-privacy-policy), does one server action per button press
-  and doesn't interact with the game client itself (injecting into the process, changing the process memory aka cheats)
-  it can be considered safe.
+  Neither this fork nor its upstream should be treated as approved by GGG. Review the [game ToS](https://www.pathofexile.com/legal/terms-of-use-and-privacy-policy). The Wayland port copies item text using keyboard input and does not add process-memory injection. Compliance and absence of sanctions are not guaranteed.
 
   If you get banned, the first action is to [Contact Support](https://www.pathofexile.com/support)
 
@@ -71,6 +72,6 @@ title: FAQ
 
 - **Is exiledexchange2.com an official website?**
 
-  No, the only official website is <https://kvan7.github.io/Exiled-Exchange-2/> and the official github repo is <https://github.com/Kvan7/Exiled-Exchange-2>. Any other mirrors are not known to the developer, downloading from them may be unsafe or malicious.
+  The official upstream website is <https://kvan7.github.io/Exiled-Exchange-2/> and its repository is <https://github.com/Kvan7/Exiled-Exchange-2>. This independent fork is maintained at <https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland>. Download its builds only from the fork's Releases page and verify their checksums.
 
 - [Index Page](/index-page.md)

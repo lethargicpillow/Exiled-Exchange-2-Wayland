@@ -4,20 +4,10 @@ title: Command-line options
 
 # Command-line options
 
+- `--no-overlay`: disables the overlay window. Browser-only mode is not part of the validated KDE Wayland acceptance.
+- `--listen=[host][:port]`: local IPC listens on loopback only (`127.0.0.1` or `localhost`); the default port is random. Non-loopback addresses, including `0.0.0.0`, are rejected. Open the browser from the tray to obtain an authenticated session.
+- `--ozone-platform=x11`: explicitly select X11 instead of the native KDE Wayland backend. This fallback has not been fully regression-tested.
+- `--no-updates`: disable update checks and automatic downloading; the AppImage supplies this flag by default.
+- `EE2_DEBUG=1` (environment variable): detailed diagnostic output. Do not publish private logs or authentication tokens.
 
-- `--no-overlay`
-Disables the creation of the Overlay Window completely.
-Can be useful for Linux users using APT in the browser.
-
-- `--listen=[host][:port]`
-Changes the listening address for the built-in server.
-Can be useful for people with buggy VPN clients that won't let connect to a local address.
-Use `--listen=0.0.0.0` in that case.
-By default, the server gets a random port, so bookmarking the page in the browser is useless.
-You can change that as well.
-
-- `--no-updates` Disables automatic downloading of updates and, consequently,
-their installation.
-
-Since this tool is built on top of Electron/Chromium,
-it also inherits all [their command-line options](https://www.electronjs.org/docs/latest/api/command-line-switches).
+The app also inherits [Electron/Chromium switches](https://www.electronjs.org/docs/latest/api/command-line-switches); arbitrary switches are not validated.

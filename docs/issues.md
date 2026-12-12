@@ -2,6 +2,9 @@
 title: Common issues
 ---
 
+> **KDE Wayland fork:** The checklist below is inherited from upstream and includes Windows-only steps. For this fork, use the [README](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland#kde-plasma-6--wayland) and [fork issues](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/issues). Back up the configuration; do not delete upstream data or contact upstream support for fork-specific failures.
+
+
 1. Read the [requirements](/download) again.
 
     Please do it. Did you know that updating Geforce Experience can reset game

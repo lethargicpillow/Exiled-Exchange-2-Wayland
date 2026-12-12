@@ -7,7 +7,6 @@ permissions:
   contents: read
 jobs:
   package:
-    if: github.event_name != 'push' || github.event.head_commit.message != 'Retry verified Wayland prerelease publication'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -85,100 +84,3 @@ jobs:
           name: ee2-wayland-build
           path: artifacts/
           if-no-files-found: error
-
-  publish-accepted-preview:
-    # One-time promotion of the user-tested artifact, not a generic automatic release.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Retry verified Wayland prerelease publication'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Verify accepted artifact and publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
-          test "$(git rev-parse HEAD^1)" = 291341e62e5ae6625fa849558ce29f5575b27cd4
-          git diff --exit-code 291341e62e5ae6625fa849558ce29f5575b27cd4 HEAD -- main renderer ipc
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150495605201" --jq .conclusion)" = success
-          git diff --exit-code afac09c3cd5e40bbdff1f9adc3040a6b91f28680 HEAD -- main/package.json main/package-lock.json renderer/package.json renderer/package-lock.json main/src renderer/src ipc
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48930517563" --jq '.head_sha + " " + .conclusion')" = "47501a8a67892c4700657f780be9e334c68b117f success"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16598226100" --jq '.digest')" = "sha256:08f99f8d78eed9c3b6ccb096c19abfd6ec8620eda0f28c26064cc447dc8f1dc2"
-          mkdir "$RUNNER_TEMP/accepted"
-          gh run download 48930517563 --repo "$GITHUB_REPOSITORY" --name ee2-dependency-candidate-NOT-FOR-RELEASE --dir "$RUNNER_TEMP/accepted"
-          cd "$RUNNER_TEMP/accepted"
-          printf '%s\n' '7df0f50d4db1767f55174b8d02b472f25cac3bcd781c0a2faed4519da3b461df  Exiled-Exchange-2-0.16.5-wayland.10-x86_64.AppImage' | sha256sum --check
-          sha256sum -c SHA256SUMS
-          for dir in main renderer; do
-            cmp "$dir-package.json" "$GITHUB_WORKSPACE/$dir/package.json"
-            cmp "$dir-package-lock.json" "$GITHUB_WORKSPACE/$dir/package-lock.json"
-          done
-          tag=v0.16.5-wayland.10
-          asset=Exiled-Exchange-2-0.16.5-wayland.10-x86_64.AppImage
-          cat > build-provenance.json <<PROVENANCE
-          {"source_commit":"47501a8a67892c4700657f780be9e334c68b117f","release_commit":"$GITHUB_SHA","accepted_run":48930517563,"artifact_id":16598226100,"appimage_sha256":"7df0f50d4db1767f55174b8d02b472f25cac3bcd781c0a2faed4519da3b461df","locked_manifest_commit":"afac09c3cd5e40bbdff1f9adc3040a6b91f28680"}
-          PROVENANCE
-          cat > release-notes.md <<'NOTES'
-          First public **KDE Wayland preview** for Linux x86_64, based on Exiled Exchange 2 v0.16.5 and the earlier pns-sh port.
-
-          - Native KWin hotkeys, game geometry/focus tracking, interactive price-check overlay and focus-free clipboard capture.
-          - Authenticated local IPC and KWin sender checks; bounded input synthesis and child-process lifetime protection.
-          - Electron 45.7.0, ws 8.23.2, Vue 3.5.47 and Vue I18n 11.4.29.
-          - Exact dependency lockfiles committed; the released AppImage is the user-tested artifact from CI run 48930517563, not a different rebuild.
-
-          Install and permission instructions: [README](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/blob/master/README.md).
-          Verify the downloaded AppImage with `sha256sum -c SHA256SUMS`.
-
-          Linux/KDE preview only. Passive overlay, some input features, full clipboard-format preservation, crash-time KWin cleanup and broad distro/X11 acceptance are not guaranteed. The included audit reports retain build-time dependency findings; no security certification is claimed.
-          NOTES
-          if gh release view --repo "$GITHUB_REPOSITORY" "$tag" >/dev/null 2>&1; then
-            # A rerun may resume a draft, never overwrite a published release.
-            test "$(gh release view --repo "$GITHUB_REPOSITORY" "$tag" --json isDraft --jq '.isDraft')" = true
-            gh release upload --repo "$GITHUB_REPOSITORY" "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --clobber
-          else
-            gh release create --repo "$GITHUB_REPOSITORY" "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --target "$GITHUB_SHA" --draft --prerelease --title "Exiled Exchange 2 — KDE Wayland 0.16.5 (.10)" --notes-file release-notes.md
-          fi
-          # Verify the uploaded bytes before making the release public.
-          mkdir "$RUNNER_TEMP/release-verify"
-          gh release download --repo "$GITHUB_REPOSITORY" "$tag" --pattern "$asset" --dir "$RUNNER_TEMP/release-verify"
-          printf '%s  %s\n' '7df0f50d4db1767f55174b8d02b472f25cac3bcd781c0a2faed4519da3b461df' "$RUNNER_TEMP/release-verify/$asset" | sha256sum --check
-          gh release edit --repo "$GITHUB_REPOSITORY" "$tag" --draft=false --prerelease
-          gh release view --repo "$GITHUB_REPOSITORY" "$tag" --json tagName,isDraft,isPrerelease,url,assets
-          test "$(gh release view --repo "$GITHUB_REPOSITORY" "$tag" --json isDraft,isPrerelease --jq '(.isDraft|not) and .isPrerelease')" = true
-          test "$(git -C "$GITHUB_WORKSPACE" ls-remote origin "refs/tags/$tag" | cut -f1)" = "$GITHUB_SHA"
-      - name: Preserve checkpoints as tags and remove merged temporary branches
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(gh release view --repo "$GITHUB_REPOSITORY" v0.16.5-wayland.10 --json isDraft --jq '.isDraft')" = false
-          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
-          git fetch origin --tags
-          git tag checkpoint/wayland.7 72882f4c6ee65440c11904cdfb8ce90a0781d194
-          git tag checkpoint/wayland.9.1 0f41a4224fb45ab32f558e5cc445be5b1140093b
-          git push origin refs/tags/checkpoint/wayland.7 refs/tags/checkpoint/wayland.9.1
-          while read -r branch expected; do
-            actual="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
-            test "$actual" = "$expected"
-            git merge-base --is-ancestor "$expected" "$GITHUB_SHA"
-          done <<'BRANCHES'
-          checkpoint/wayland.7 72882f4c6ee65440c11904cdfb8ce90a0781d194
-          checkpoint/wayland.9.1 0f41a4224fb45ab32f558e5cc445be5b1140093b
-          feature/kde-wayland 0f41a4224fb45ab32f558e5cc445be5b1140093b
-          hardening/dependency-candidate afac09c3cd5e40bbdff1f9adc3040a6b91f28680
-          BRANCHES
-          git push --atomic \
-            --force-with-lease=refs/heads/checkpoint/wayland.7:72882f4c6ee65440c11904cdfb8ce90a0781d194 \
-            --force-with-lease=refs/heads/checkpoint/wayland.9.1:0f41a4224fb45ab32f558e5cc445be5b1140093b \
-            --force-with-lease=refs/heads/feature/kde-wayland:0f41a4224fb45ab32f558e5cc445be5b1140093b \
-            --force-with-lease=refs/heads/hardening/dependency-candidate:afac09c3cd5e40bbdff1f9adc3040a6b91f28680 \
-            origin :refs/heads/checkpoint/wayland.7 :refs/heads/checkpoint/wayland.9.1 :refs/heads/feature/kde-wayland :refs/heads/hardening/dependency-candidate
-          git ls-remote --heads origin

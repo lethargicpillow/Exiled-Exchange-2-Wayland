@@ -2,6 +2,9 @@
 title: Common issues
 ---
 
+> **KDE Wayland fork:** A non-JSON response can also be an HTTP error (including an unavailable league market-data endpoint) or a local IPC failure. Use the actual HTTP status and endpoint in the log to distinguish them; do not assume trade-site bot protection.
+
+
 This is the standard error message you will see for this error:
 
 ![invalid-json](/reference-images/jsonError.png)

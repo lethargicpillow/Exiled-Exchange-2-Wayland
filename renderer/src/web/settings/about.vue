@@ -2,18 +2,18 @@
   <div class="flex h-full flex-col items-center p-2">
     <div class="mb-4 flex flex-col items-center p-2">
       <img class="h-12 w-12" src="/images/jeweler.png" />
-      <p class="text-base">Exiled Exchange 2</p>
+      <p class="text-base">Exiled Exchange 2 — KDE Wayland fork</p>
       <p class="">{{ t("app.version", [version]) }}</p>
       <div class="flex gap-2">
         <a
           class="border-b"
-          href="https://github.com/Kvan7/exiled-exchange-2/releases"
+          href="https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/releases"
           target="_blank"
           >{{ t("app.release_notes") }}</a
         >
         <a
           class="border-b"
-          href="https://github.com/Kvan7/exiled-exchange-2/issues"
+          href="https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/issues"
           target="_blank"
           >{{ t("app.report_bug") }}</a
         >
@@ -30,10 +30,11 @@
     </div>
     <div class="mt-auto py-8 text-center">
       <p>
-        {{ t("app.contact_me") }} <br /><span
-          class="select-all font-sans text-gray-500"
-          >&lt;@340233612064718851&gt;</span
-        >
+        Unofficial compatibility fork. Report fork-specific issues using the
+        link above. Based on
+        <a class="border-b" href="https://github.com/Kvan7/Exiled-Exchange-2" target="_blank" rel="noopener noreferrer">upstream EE2</a>
+        and
+        <a class="border-b" href="https://github.com/pns-sh/Exiled-Exchange-2-Wayland" target="_blank" rel="noopener noreferrer">pns-sh's Wayland port</a>.
       </p>
       <ul class="flex gap-4">
         <li>
@@ -73,7 +74,7 @@ function checkForUpdates() {
 }
 
 function openDownloadPage() {
-  window.open("https://github.com/Kvan7/exiled-exchange-2/releases");
+  window.open("https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/releases");
 }
 
 function quitAndInstall() {

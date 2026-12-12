@@ -1,85 +1,52 @@
-name: Bug Report
-description: File a bug report.
+name: KDE Wayland bug report
+description: Report a reproducible problem in this independent Linux fork.
 title: "[Bug]: "
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to fill out this bug report!
-  - type: checkboxes
-    id: faq
+        This is the unofficial KDE Wayland fork. Check the [README](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland#kde-plasma-6--wayland), [known limitations](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/blob/master/WAYLAND-PREVIEW.md) and [existing fork issues](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/issues) first. Do not report fork-specific failures to upstream.
+        Never include credentials, cookies, session capability tokens, personal paths or private chat logs.
+  - type: input
+    id: version
     attributes:
-      label: FAQ
-      description: Please check the [FAQ](https://kvan7.github.io/Exiled-Exchange-2/faq) before submitting an issue
-      options:
-        - label: I have checked the [FAQ](https://kvan7.github.io/Exiled-Exchange-2/faq) and my problem was not there
-          required: true
-  - type: checkboxes
-    id: common-issues
-    attributes:
-      label: Common Issues
-      description: Please check the [Common Issues Page](https://kvan7.github.io/Exiled-Exchange-2/issues) before submitting an issue
-      options:
-        - label: I have checked the [Common Issues Page](https://kvan7.github.io/Exiled-Exchange-2/issues) and my problem was not there
-          required: true
-  - type: checkboxes
-    id: existing-issues
-    attributes:
-      label: Existing Issues
-      description: Please check the [pinned issues and existing issues](https://github.com/Kvan7/Exiled-Exchange-2/issues?q=is%3Aissue) before submitting an issue
-      options:
-        - label: I have checked the [pinned issues and existing issues](https://github.com/Kvan7/Exiled-Exchange-2/issues?q=is%3Aissue) and my problem was not there
-          required: true
-  - type: dropdown
-    id: common-bug
-    attributes:
-      label: Common Bugs
-      description: Selection for bugs that are known to occur frequently with game updates
-      options:
-        - An error occurred while parsing the item
-        - Not Recognized Modifier
-        - No modifiers found
-        - Other
-      default: 3
+      label: EE2 version
+      description: Exact version from Settings / About or the AppImage filename.
+      placeholder: 0.16.5-wayland.10
     validations:
       required: true
   - type: textarea
-    id: what-happened
+    id: environment
     attributes:
-      label: What happened?
-      description: Also what did you expect to happen?
-      placeholder: Tell us what you see!
-      value: "Change this text please"
+      label: Environment
+      description: Distribution, Plasma/KWin version, Wayland/X11, game/Proton version, GPU and monitor layout if relevant.
     validations:
       required: true
-  - type: dropdown
-    id: version
+  - type: textarea
+    id: reproduction
     attributes:
-      label: Version
-      description: What version of EE2 are you running? You can see this in Settings -> About
-      options:
-        - 0.16.5
-        - 0.16.3
-        - 0.16.2
-        - 0.16.1
-        - 0.16.0
-        - Change me
-      default: 5
+      label: Reproduction steps
+      description: Hotkeys, focus, cursor position, frequency, expected result and actual result.
     validations:
       required: true
   - type: textarea
     id: item
     attributes:
-      label: Item Copy text
-      description: PLEASE copy the item's text and paste it here. You can do so with `ctrl + alt + c` when hovering over the item, if your bug doesn't related to any items at all, write "None" (if it is about an item in any way and you write None it will be ignored)
-      render: shell
-    validations:
-      required: true
+      label: Item text (if applicable)
+      description: Copy the relevant item with Ctrl+C in the game. Remove unrelated/private content.
+      render: text
   - type: textarea
     id: logs
     attributes:
-      label: Log output
-      description: Please go to Settings -> Debug, and copy and paste what is in that text box. (No need for backticks)
+      label: Diagnostic log
+      description: Run the AppImage with EE2_DEBUG=1 and attach the relevant log. Remove credentials, tokens and personal information first.
       render: shell
-    validations:
-      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I checked existing fork issues and the README.
+          required: true
+        - label: I removed credentials, session tokens and unrelated personal information.
+          required: true
