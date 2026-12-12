@@ -1,0 +1,51 @@
+name: Freeze accepted Wayland dependency locks
+on:
+  push:
+    branches: [hardening/dependency-candidate]
+    paths: [.github/workflows/freeze-tested-locks.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Verify accepted build and copy exact lockfiles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
+          test "$(git rev-parse HEAD^)" = 47501a8a67892c4700657f780be9e334c68b117f
+          git diff --exit-code 47501a8a67892c4700657f780be9e334c68b117f HEAD -- main renderer ipc
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48930517563" --jq '.head_sha + " " + .conclusion')" = "47501a8a67892c4700657f780be9e334c68b117f success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16598226100" --jq '.digest')" = "sha256:08f99f8d78eed9c3b6ccb096c19abfd6ec8620eda0f28c26064cc447dc8f1dc2"
+          mkdir "$RUNNER_TEMP/accepted"
+          gh run download 48930517563 --repo "$GITHUB_REPOSITORY" --name ee2-dependency-candidate-NOT-FOR-RELEASE --dir "$RUNNER_TEMP/accepted"
+          (cd "$RUNNER_TEMP/accepted"
+          cat <<'HASHES' | sha256sum --check
+          04267d6fb688a400ca44ad036298eba146a545e4c10b7617ff57c0b77a36c493  main-package-lock.json
+          29eee4a81e78c22279647afff61c1e51c2c15413821f86d9a52ed0a7e3974db7  main-package.json
+          962d0bbc0e6bd10100222e2900da1e6579584900659a4a49b7fb59e2debb4e85  renderer-package-lock.json
+          fef90df3c4dcfcf185cdee357da198e1fc87328b048a6b20f6ba87a01caa7fa6  renderer-package.json
+          7df0f50d4db1767f55174b8d02b472f25cac3bcd781c0a2faed4519da3b461df  Exiled-Exchange-2-0.16.5-wayland.10-x86_64.AppImage
+          HASHES
+          sha256sum -c SHA256SUMS)
+          for dir in main renderer; do
+            cp "$RUNNER_TEMP/accepted/$dir-package.json" "$dir/package.json"
+            cp "$RUNNER_TEMP/accepted/$dir-package-lock.json" "$dir/package-lock.json"
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add main/package.json main/package-lock.json renderer/package.json renderer/package-lock.json
+          git commit -m "Freeze exact dependency manifests and lockfiles from accepted Wayland .10 artifact"
+          git push origin HEAD:refs/heads/hardening/dependency-candidate
+          git log -1 --format=%H
