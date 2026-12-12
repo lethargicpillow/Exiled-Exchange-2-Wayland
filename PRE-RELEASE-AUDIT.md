@@ -34,3 +34,6 @@ No forced audit fix. Direct npm registry access from the review environment fail
 - Check artifact license notices, test explicit X11 fallback, verify release assets are built from the tagged revision. Upstream master and workflows are not a fork release pipeline yet.
 
 No production security certification or live compositor test is claimed.
+
+## .9 live startup regression
+User reported that the renderer fails before KWin is attached: /config returns HTTP 403 because Host.init() is called after initConfig(). Browser also sent overlay-only messages from a common Vue component. .9.1 fixes the bootstrap sequence and browser event gating; tests import the real HostTransport (socket and fetch mocked). The previously green pure validator tests did not cover this startup path.

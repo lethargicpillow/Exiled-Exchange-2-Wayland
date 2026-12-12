@@ -21,24 +21,24 @@ export function typeInChat(
   send: boolean,
   clipboard: HostClipboard,
 ) {
-  clipboard.restoreShortly((cb) => {
+  void clipboard.restoreShortly(async () => {
     const modKey = process.platform === "darwin" ? "Meta" : "Ctrl";
     const modifiers = [modKey];
 
     if (text.startsWith(PLACEHOLDER_LAST)) {
       text = text.slice(`${PLACEHOLDER_LAST} `.length);
-      clipboard.writeText(text);
+      await clipboard.writeText(text);
       keyTapWithModsByName("Enter", modifiers);
     } else if (text.endsWith(PLACEHOLDER_LAST)) {
       text = text.slice(0, -PLACEHOLDER_LAST.length);
-      clipboard.writeText(text);
+      await clipboard.writeText(text);
       keyTapWithModsByName("Enter", modifiers);
       keyTapByName("Home");
       // press twice to focus input when using controller
       keyTapByName("Home");
       keyTapByName("Delete");
     } else {
-      clipboard.writeText(text);
+      await clipboard.writeText(text);
       keyTapByName("Enter");
       if (!AUTO_CLEAR.includes(text[0])) {
         keyTapWithModsByName("A", modifiers);
@@ -63,9 +63,9 @@ export function stashSearch(
   clipboard: HostClipboard,
   overlay: OverlayWindow,
 ) {
-  clipboard.restoreShortly((cb) => {
+  void clipboard.restoreShortly(async () => {
     overlay.assertGameActive();
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
     keyTapWithModsByName("F", ["Ctrl"]);
 
     keyTapWithModsByName("V", [

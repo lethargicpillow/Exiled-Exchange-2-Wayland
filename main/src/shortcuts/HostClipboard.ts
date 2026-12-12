@@ -1,7 +1,7 @@
 import { execFile, spawnSync } from "child_process";
 import { randomUUID } from "node:crypto";
 import { captureWaylandItem } from "./WaylandClipboardTransaction";
-import { clipboard, Clipboard } from "electron";
+import { clipboard } from "electron";
 import type { Logger } from "../RemoteLogger";
 import { isKdeWayland } from "../windowing/WaylandTracker";
 import { getBinPath, getBundledEnv } from "../linux/BundledBins";
@@ -19,8 +19,8 @@ const FORCE_EMPTY_PREFIX = "__EE2_FORCE_EMPTY_";
 // wl-paste to read the Wayland selection directly.
 const USE_WL_PASTE = isKdeWayland();
 
-function readClipboardText(): string {
-  if (USE_WL_PASTE) {
+function readWaylandClipboardText(): string {
+  {
     const result = spawnSync(getBinPath("wl-paste"), ["--no-newline"], {
       encoding: "utf-8",
       timeout: 100,
@@ -33,7 +33,6 @@ function readClipboardText(): string {
     if (/no selection/i.test(err)) return "";
     throw new Error("wl-paste failed: " + err);
   }
-  return clipboard.readText();
 }
 
 // Do not block Electron's main event loop while waiting for a Wayland
@@ -56,8 +55,8 @@ function readWaylandClipboardTextAsync(): Promise<string> {
   });
 }
 
-function writeClipboardText(text: string): void {
-  if (USE_WL_PASTE) {
+function writeWaylandClipboardText(text: string): void {
+  {
     const result = spawnSync(getBinPath("wl-copy"), ["--type", "text/plain"], {
       input: text,
       encoding: "utf-8",
@@ -67,7 +66,15 @@ function writeClipboardText(text: string): void {
     if (result.status !== 0) throw new Error("wl-copy failed: " + (result.stderr?.trim() || result.error?.message || String(result.status)));
     return;
   }
-  clipboard.writeText(text);
+}
+
+async function readClipboardText(): Promise<string> {
+  return USE_WL_PASTE ? readWaylandClipboardText() : await clipboard.readText();
+}
+
+async function writeClipboardText(text: string): Promise<void> {
+  if (USE_WL_PASTE) writeWaylandClipboardText(text);
+  else await clipboard.writeText(text);
 }
 
 // PoE must read clipboard within this timeframe,
@@ -103,8 +110,8 @@ export class HostClipboard {
     if (USE_WL_PASTE) {
       if (!onReady || !stillValid) throw new Error("Wayland clipboard capture requires a valid game context");
       const operation = captureWaylandItem({
-        readInitial: readClipboardText, read: readWaylandClipboardTextAsync,
-        write: writeClipboardText, synthesize: onReady, stillValid,
+        readInitial: readWaylandClipboardText, read: readWaylandClipboardTextAsync,
+        write: writeWaylandClipboardText, synthesize: onReady, stillValid,
         isItem: text => Boolean(isPoeItem(text)),
         sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
         now: () => performance.now(), marker: FORCE_EMPTY_PREFIX + randomUUID(),
@@ -117,45 +124,50 @@ export class HostClipboard {
       finally { if (this.pollPromise === operation) this.pollPromise = undefined; }
     }
 
+    const operation = this.captureNativeItem(onReady);
+    this.pollPromise = operation;
+    try { return await operation; }
+    finally { if (this.pollPromise === operation) this.pollPromise = undefined; }
+  }
+
+  private async captureNativeItem(onReady?: () => void | Promise<void>): Promise<string> {
     const preparationStart = performance.now();
-    let textBefore = readClipboardText();
+    let textBefore = await readClipboardText();
     if (isPoeItem(textBefore)) {
       textBefore = "";
       if (process.platform !== "linux") {
-        writeClipboardText("");
+        await writeClipboardText("");
       } else {
         // workaround KDE's "Prevent empty clipboard" feature (routed through
         // writeClipboardText so it uses wl-copy on native Wayland)
         // see https://github.com/SnosMe/awakened-poe-trade/issues/1790#issuecomment-4062830614
-        writeClipboardText(`__EE2_FORCE_EMPTY_${Date.now()}`);
+        await writeClipboardText(`__EE2_FORCE_EMPTY_${Date.now()}`);
       }
     } else if (process.platform === "linux") {
       // workaround bug in Proton 10+ https://github.com/SnosMe/awakened-poe-trade/issues/1846
-      writeClipboardText(`__EE2_FORCE_EMPTY_${Date.now()}`);
+      await writeClipboardText(`__EE2_FORCE_EMPTY_${Date.now()}`);
     }
 
     // Prepare the clipboard before emitting any synthetic keys.
     const preparedAt = performance.now();
-    onReady?.();
+    await onReady?.();
     let pollCount = 0;
     debug("[ClipboardPoller] prepared; waiting for item", { preparationMs: Math.round(preparedAt - preparationStart), initialDelayMs: this.initialDelay });
     const deadline = Date.now() + POLL_LIMIT;
-    this.pollPromise = new Promise((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
       const poll = async () => {
         pollCount++;
         let textAfter: string;
         try {
-          textAfter = USE_WL_PASTE ? await readWaylandClipboardTextAsync() : readClipboardText();
+          textAfter = await readClipboardText();
         } catch (error) {
-          this.pollPromise = undefined;
           reject(error);
           return;
         }
 
         if (isPoeItem(textAfter)) {
-          this.pollPromise = undefined;
           if (this.shouldRestore) {
-            try { writeClipboardText(textBefore); }
+            try { await writeClipboardText(textBefore); }
             catch (error) { this.logger.write("warn [ClipboardPoller] restore failed: " + String(error)); }
           }
           debug("[ClipboardPoller] item ready", { elapsedMs: Math.round(performance.now() - preparedAt), polls: pollCount });
@@ -166,11 +178,10 @@ export class HostClipboard {
             setTimeout(() => void poll(), USE_WL_PASTE ? WAYLAND_POLL_DELAY : POLL_DELAY);
           } else {
             if (this.shouldRestore && (!USE_WL_PASTE || textAfter.startsWith(FORCE_EMPTY_PREFIX))) {
-              try { writeClipboardText(textBefore); }
+              try { await writeClipboardText(textBefore); }
               catch (error) { this.logger.write("warn [ClipboardPoller] restore failed: " + String(error)); }
             }
-            this.pollPromise = undefined;
-
+  
             if (!isPoeItem(textAfter)) {
               this.logger.write("warn [ClipboardPoller] No item text found.");
             }
@@ -181,12 +192,11 @@ export class HostClipboard {
       setTimeout(() => void poll(), this.initialDelay);
     });
 
-    return await this.pollPromise;
   }
 
   // when `shouldRestore` is false, this function continues
   // to work as a throttler for callback
-  restoreShortly(cb: (clipboard: Clipboard) => void) {
+  async restoreShortly(cb: () => void | Promise<void>): Promise<void> {
     // Not only do we not overwrite the clipboard, but we don't exec callback.
     // This throttling helps against disconnects from "Too many actions".
     if (!this.isRestored) {
@@ -194,23 +204,29 @@ export class HostClipboard {
     }
 
     this.isRestored = false;
-    const saved = readClipboardText();
-    cb(clipboard);
-    setTimeout(() => {
-      if (this.shouldRestore) {
-        writeClipboardText(saved);
-      }
+    try {
+      const saved = await readClipboardText();
+      await cb();
+      setTimeout(() => {
+        void (async () => {
+          try { if (this.shouldRestore) await writeClipboardText(saved); }
+          catch (error) { this.logger.write("warn [Clipboard] restore failed: " + String(error)); }
+          finally { this.isRestored = true; }
+        })();
+      }, RESTORE_AFTER);
+    } catch (error) {
       this.isRestored = true;
-    }, RESTORE_AFTER);
+      this.logger.write("warn [Clipboard] action failed: " + String(error));
+    }
   }
 
   // Expose write for use by text-box and other callers
-  writeText(text: string) {
-    writeClipboardText(text);
+  writeText(text: string): Promise<void> {
+    return writeClipboardText(text);
   }
 
   // Expose read for use by callers that need raw clipboard access
-  readText(): string {
+  readText(): Promise<string> {
     return readClipboardText();
   }
 

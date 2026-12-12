@@ -1,22 +1,12 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-function latestMajor(name, major, min) {
-  const versions = JSON.parse(execFileSync('npm', ['view', `${name}@${major}`, 'version', '--json'], {encoding:'utf8'}));
-  const all = (Array.isArray(versions)?versions:[versions]).filter(v=>new RegExp('^'+major+'\\.\\d+\\.\\d+$').test(v));
-  const parts=v=>v.split('.').map(Number);
-  const cmp=(a,b)=>{const x=parts(a),y=parts(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2]};
-  all.sort(cmp);
-  const version=all.at(-1);
-  if (!version || cmp(version,min)<0) throw new Error(`No verified fixed version for ${name} (need >=${min})`);
-  return version;
-}
 const main=JSON.parse(fs.readFileSync('main/package.json','utf8'));
 main.version='0.16.5-wayland.10';
 main.devDependencies={...main.devDependencies,...main.optionalDependencies};
 delete main.optionalDependencies;
 main.devDependencies.electron='45.7.0';
-main.devDependencies.ws=latestMajor('ws',8,'8.23.0');
-main.devDependencies['electron-updater']=latestMajor('electron-updater',6,'6.8.9');
+main.devDependencies.ws='8.23.2';
+main.devDependencies['electron-updater']='6.8.12';
 delete main.allowScripts['electron@40.10.6'];
 main.allowScripts['electron@45.7.0']=true;
 main.overrides={...main.overrides,'dbus-next':{'xml2js':'0.6.2'}};

@@ -128,7 +128,10 @@ export async function startServer(
     }
     socket.on("message", (bytes, isBinary) => {
       const event = !isBinary && decodeClientEvent(bytes.toString("utf-8"), role);
-      if (!event) { socket.close(1008, "Invalid IPC event"); return; }
+      if (!event) {
+        logger.write(`warn [IPC] rejected invalid ${role} message`);
+        socket.close(1008, "Invalid IPC event"); return;
+      }
       if (event.name === "CLIENT->MAIN::used-recently") lastActiveClient = socket;
       evBus.emit(event.name, event.payload);
     });
