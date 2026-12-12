@@ -32,3 +32,11 @@ export function getBundledEnv(): NodeJS.ProcessEnv {
   }
   return env;
 }
+
+// Linux packaged helpers die when Electron's parent process dies, including
+// SIGKILL. The native wrapper checks the expected parent after arming prctl.
+export function getGuardedCommand(name: string, args: string[]): { file: string; args: string[] } {
+  const executable = getBinPath(name);
+  if (!app.isPackaged || process.platform !== "linux") return { file: executable, args };
+  return { file: getBinPath("ee2-child-guard"), args: [String(process.pid), executable, ...args] };
+}

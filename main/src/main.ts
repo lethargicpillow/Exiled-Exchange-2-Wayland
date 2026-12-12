@@ -21,6 +21,7 @@ import { FileWriter } from "./host-files/FileWriter";
 import { isKdeWayland } from "./windowing/WaylandTracker";
 import { YdotooldManager } from "./linux/YdotooldManager";
 import { debug } from "./debug";
+import { stopWaylandInput } from "./shortcuts/InputSynth";
 
 if (isKdeWayland()) {
   const previewData = path.join(app.getPath("appData"), "exiled-exchange-2-wayland-preview");
@@ -135,7 +136,7 @@ let ydotooldManager: YdotooldManager | null = null;
           timer = setTimeout(() => resolve("timeout"), 1500);
         });
         void Promise.race([
-          poeWindow.dispose().then(() => "cleaned" as const),
+          Promise.all([poeWindow.dispose(), stopWaylandInput()]).then(() => "cleaned" as const),
           deadline,
         ]).then((result) => {
           if (result === "timeout") {

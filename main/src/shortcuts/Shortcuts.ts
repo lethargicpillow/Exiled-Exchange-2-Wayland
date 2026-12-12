@@ -4,7 +4,7 @@ import {
   isModKey,
   KeyToElectron,
 } from "../../../ipc/KeyToCode";
-import { keyTapByName, keyToggleByName, keyTapWithModsByName } from "./InputSynth";
+import { keyTapByName, keyToggleByName, keyTapWithModsByName, synthesizeWaylandCopy } from "./InputSynth";
 import { debug } from "../debug";
 import { typeInChat, stashSearch } from "./text-box";
 import { WidgetAreaTracker } from "../windowing/WidgetAreaTracker";
@@ -304,13 +304,13 @@ export class Shortcuts {
         const pressedModKeys = entry.keepModKeys
           ? entry.shortcut.split(" + ").filter((key) => isModKey(key))
           : undefined;
+        const stillValid = () => this.poeWindow.isActive && !this.overlay.isInteractable;
         this.clipboard.readItemText(() => {
-          if (isKdeWayland() && (!this.poeWindow.isActive || this.overlay.isInteractable)) {
-            throw new Error("Game lost focus during clipboard preparation");
-          }
+          if (USE_COMPOSITOR_HOTKEYS) return synthesizeWaylandCopy(stillValid);
           pressKeysToCopyItemText(pressedModKeys, this.gameConfig.showModsKey);
-        })
+        }, stillValid)
           .then((clipboard) => {
+            if (USE_COMPOSITOR_HOTKEYS && !stillValid()) return;
             debug("[Shortcuts] item clipboard received");
             this.areaTracker.removeListeners();
             this.server.sendEventTo(USE_COMPOSITOR_HOTKEYS && !process.argv.includes("--no-overlay") ? "overlay" : "last-active", {
@@ -418,10 +418,7 @@ function pressKeysToCopyItemText(
   // yields a combo PoE2 doesn't treat as copy, so nothing reaches the clipboard
   // and the price-check stays empty. Use a plain Ctrl+C.
   void showModsKey;
-  if (isKdeWayland()) {
-    keyTapWithModsByName("C", ["Ctrl"]);
-    return;
-  }
+  if (isKdeWayland()) throw new Error("Use guarded Wayland item copy");
   let keys = ["Ctrl", "C"];
   keys = keys.filter((key) => key !== "C");
   if (process.platform !== "darwin" && !isKdeWayland()) {

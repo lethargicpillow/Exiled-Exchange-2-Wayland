@@ -62,6 +62,11 @@ jobs:
           git -C "$RUNNER_TEMP/wayland-protocols" archive --format=tar.gz --prefix=wayland-protocols-1.39/ HEAD > build/linux-bin/licenses/wayland-protocols-1.39-source.tar.gz
           git -C "$RUNNER_TEMP/ydotool" archive --format=tar.gz --prefix=ydotool-1.0.4/ HEAD > build/linux-bin/licenses/ydotool-1.0.4-source.tar.gz
           build/linux-bin/wl-paste --version > build/linux-bin/licenses/wl-clipboard-version.txt
+          cp /usr/share/doc/libwayland-client0/copyright build/linux-bin/licenses/libwayland-client0-copyright.txt
+          cp /usr/share/doc/libffi8/copyright build/linux-bin/licenses/libffi8-copyright.txt
+          dpkg-query -W libwayland-client0 libffi8 > build/linux-bin/licenses/bundled-library-versions.txt
+          cp build/ee2-child-guard.c build/linux-bin/licenses/
+          python3 ../main/tests/child-guard-test.py build/linux-bin/ee2-child-guard
           npm run package -- --linux AppImage --x64 --publish never
       - name: Prepare artifact
         run: |

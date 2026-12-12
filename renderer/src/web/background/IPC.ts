@@ -91,7 +91,7 @@ class HostTransport {
   }
 
   authFetch = (url: string, init?: RequestInit): Promise<Response> => {
-    if (!url.startsWith("/") || url.startsWith("//")) throw new Error("Local URL required");
+    if (!url.startsWith("/") || new URL(url, location.origin).origin !== location.origin) throw new Error("Local URL required");
     const headers = new Headers(init?.headers);
     headers.set("Authorization", `Bearer ${this.session}`);
     return window.fetch(url, { ...init, headers, redirect: "error" });

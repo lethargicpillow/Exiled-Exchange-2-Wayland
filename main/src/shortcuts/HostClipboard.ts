@@ -1,4 +1,6 @@
 import { execFile, spawnSync } from "child_process";
+import { randomUUID } from "node:crypto";
+import { captureWaylandItem } from "./WaylandClipboardTransaction";
 import { clipboard, Clipboard } from "electron";
 import type { Logger } from "../RemoteLogger";
 import { isKdeWayland } from "../windowing/WaylandTracker";
@@ -56,7 +58,8 @@ function readWaylandClipboardTextAsync(): Promise<string> {
 
 function writeClipboardText(text: string): void {
   if (USE_WL_PASTE) {
-    const result = spawnSync(getBinPath("wl-copy"), ["--type", "text/plain", "--", text], {
+    const result = spawnSync(getBinPath("wl-copy"), ["--type", "text/plain"], {
+      input: text,
       encoding: "utf-8",
       timeout: 500,
       env: getBundledEnv(),
@@ -91,10 +94,27 @@ export class HostClipboard {
     this.shouldRestore = restoreClipboard;
   }
 
-  async readItemText(onReady?: () => void): Promise<string> {
+  async readItemText(onReady?: () => void | Promise<void>, stillValid?: () => boolean): Promise<string> {
     this.elapsed = 0;
     if (this.pollPromise) {
       return await this.pollPromise;
+    }
+
+    if (USE_WL_PASTE) {
+      if (!onReady || !stillValid) throw new Error("Wayland clipboard capture requires a valid game context");
+      const operation = captureWaylandItem({
+        readInitial: readClipboardText, read: readWaylandClipboardTextAsync,
+        write: writeClipboardText, synthesize: onReady, stillValid,
+        isItem: text => Boolean(isPoeItem(text)),
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => performance.now(), marker: FORCE_EMPTY_PREFIX + randomUUID(),
+        initialDelay: this.initialDelay, pollDelay: WAYLAND_POLL_DELAY,
+        limit: POLL_LIMIT, restore: this.shouldRestore,
+        log: message => debug("[ClipboardPoller]", message),
+      });
+      this.pollPromise = operation;
+      try { return await operation; }
+      finally { if (this.pollPromise === operation) this.pollPromise = undefined; }
     }
 
     const preparationStart = performance.now();

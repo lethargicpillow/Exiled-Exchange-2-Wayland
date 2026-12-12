@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "child_process";
 import fs from "fs";
 import path from "path";
-import { getBinPath, getBundledEnv } from "./BundledBins";
+import { getBinPath, getBundledEnv, getGuardedCommand } from "./BundledBins";
 import type { Logger } from "../RemoteLogger";
 
 // Own a private socket and daemon; never connect to an unrelated system daemon.
@@ -18,9 +18,10 @@ export class YdotooldManager {
       this.dir = fs.mkdtempSync(path.join(runtime, "ee2-"));
       const socket = path.join(this.dir, "ydotool.sock");
       process.env.YDOTOOL_SOCKET = socket;
-      const child = spawn(getBinPath("ydotoold"), ["--socket-path", socket, "--socket-perm", "0600", "--mouse-off"], {
-        stdio: ["ignore", "ignore", "pipe"], env: getBundledEnv(),
-      });
+      const command = getGuardedCommand("ydotoold", ["--socket-path", socket, "--socket-perm", "0600", "--mouse-off"]);
+      const env = getBundledEnv();
+      delete env.DISPLAY; // Native Wayland, no X11 xinput side process.
+      const child = spawn(command.file, command.args, { stdio: ["ignore", "ignore", "pipe"], env });
       this.child = child;
       let failed = false;
       child.on("error", (e) => { failed = true; this.logger.write("error [ydotoold] " + e.message); });

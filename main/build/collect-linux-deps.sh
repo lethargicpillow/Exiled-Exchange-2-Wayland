@@ -19,6 +19,7 @@ DEST="$SCRIPT_DIR/linux-bin"
 rm -rf "$DEST"
 mkdir -p "$DEST/lib"
 
+cc -O2 -Wall -Wextra -Werror "$SCRIPT_DIR/ee2-child-guard.c" -o "$DEST/ee2-child-guard"
 BINARIES=(ydotool ydotoold wl-copy wl-paste)
 MISSING=()
 
@@ -44,6 +45,7 @@ for bin in "${BINARIES[@]}"; do
     # link-time requirement, so letting the binaries use the host libc is both
     # correct and build-distro-independent. Only bundle the non-glibc deps
     # (libffi, libwayland-client, ...) which have stable ABIs.
+    if ldd "$src" | grep -q "not found"; then echo "Missing shared library: $src" >&2; exit 1; fi
     ldd "$src" 2>/dev/null | grep "=> /" | awk '{print $3}' | while read -r lib; do
         basename_lib="$(basename "$lib")"
         case "$basename_lib" in
