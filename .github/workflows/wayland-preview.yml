@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   package:
+    if: github.event_name != 'push' || github.event.head_commit.message != 'Retry verified Wayland prerelease publication'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -87,8 +88,7 @@ jobs:
 
   publish-accepted-preview:
     # One-time promotion of the user-tested artifact, not a generic automatic release.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Finalize Wayland 0.16.5-wayland.10 prerelease'
-    needs: package
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Retry verified Wayland prerelease publication'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -105,8 +105,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
-          test "$(git rev-parse HEAD^1)" = afac09c3cd5e40bbdff1f9adc3040a6b91f28680
-          test "$(git rev-parse HEAD^2)" = 0f41a4224fb45ab32f558e5cc445be5b1140093b
+          test "$(git rev-parse HEAD^1)" = 291341e62e5ae6625fa849558ce29f5575b27cd4
+          git diff --exit-code 291341e62e5ae6625fa849558ce29f5575b27cd4 HEAD -- main renderer ipc
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150495605201" --jq .conclusion)" = success
           git diff --exit-code afac09c3cd5e40bbdff1f9adc3040a6b91f28680 HEAD -- main/package.json main/package-lock.json renderer/package.json renderer/package-lock.json main/src renderer/src ipc
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48930517563" --jq '.head_sha + " " + .conclusion')" = "47501a8a67892c4700657f780be9e334c68b117f success"
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16598226100" --jq '.digest')" = "sha256:08f99f8d78eed9c3b6ccb096c19abfd6ec8620eda0f28c26064cc447dc8f1dc2"
@@ -137,26 +138,28 @@ jobs:
 
           Linux/KDE preview only. Passive overlay, some input features, full clipboard-format preservation, crash-time KWin cleanup and broad distro/X11 acceptance are not guaranteed. The included audit reports retain build-time dependency findings; no security certification is claimed.
           NOTES
-          if gh release view "$tag" >/dev/null 2>&1; then
+          if gh release view --repo "$GITHUB_REPOSITORY" "$tag" >/dev/null 2>&1; then
             # A rerun may resume a draft, never overwrite a published release.
-            test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
-            gh release upload "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --clobber
+            test "$(gh release view --repo "$GITHUB_REPOSITORY" "$tag" --json isDraft --jq '.isDraft')" = true
+            gh release upload --repo "$GITHUB_REPOSITORY" "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --clobber
           else
-            gh release create "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --target "$GITHUB_SHA" --draft --prerelease --title "Exiled Exchange 2 — KDE Wayland 0.16.5 (.10)" --notes-file release-notes.md
+            gh release create --repo "$GITHUB_REPOSITORY" "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --target "$GITHUB_SHA" --draft --prerelease --title "Exiled Exchange 2 — KDE Wayland 0.16.5 (.10)" --notes-file release-notes.md
           fi
           # Verify the uploaded bytes before making the release public.
           mkdir "$RUNNER_TEMP/release-verify"
-          gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP/release-verify"
+          gh release download --repo "$GITHUB_REPOSITORY" "$tag" --pattern "$asset" --dir "$RUNNER_TEMP/release-verify"
           printf '%s  %s\n' '7df0f50d4db1767f55174b8d02b472f25cac3bcd781c0a2faed4519da3b461df' "$RUNNER_TEMP/release-verify/$asset" | sha256sum --check
-          gh release edit "$tag" --draft=false --prerelease
-          gh release view "$tag" --json tagName,isDraft,isPrerelease,url,assets
+          gh release edit --repo "$GITHUB_REPOSITORY" "$tag" --draft=false --prerelease
+          gh release view --repo "$GITHUB_REPOSITORY" "$tag" --json tagName,isDraft,isPrerelease,url,assets
+          test "$(gh release view --repo "$GITHUB_REPOSITORY" "$tag" --json isDraft,isPrerelease --jq '(.isDraft|not) and .isPrerelease')" = true
+          test "$(git -C "$GITHUB_WORKSPACE" ls-remote origin "refs/tags/$tag" | cut -f1)" = "$GITHUB_SHA"
       - name: Preserve checkpoints as tags and remove merged temporary branches
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh release view v0.16.5-wayland.10 --json isDraft --jq '.isDraft')" = false
+          test "$(gh release view --repo "$GITHUB_REPOSITORY" v0.16.5-wayland.10 --json isDraft --jq '.isDraft')" = false
           test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
           git fetch origin --tags
           git tag checkpoint/wayland.7 72882f4c6ee65440c11904cdfb8ce90a0781d194
