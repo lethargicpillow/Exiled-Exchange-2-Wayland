@@ -42,3 +42,7 @@ The first .9 CI run failed in Node strip-only test loading (parameter property s
 
 ## Preview 9.1 — startup regression fix
 Real .9 startup log showed HTTP 403 before KWin startup. Renderer requested /config before Host.init() extracted its capability and opened IPC. Start authenticated transport before configuration, report non-2xx as HTTP errors, suppress browser-only attempts to send overlay messages, redact capability tokens in forwarded renderer logs. Add real HostTransport startup regression tests with mocked socket and HTTP response. Existing security checks and copy timing remain unchanged. Live KWin acceptance still required.
+
+## Preview 10 — first public KDE Wayland preview
+
+Electron 45.7.0, ws 8.23.2, electron-updater 6.8.12, Vue 3.5.47, Vue I18n 11.4.29, xml2js 0.6.2. Non-Wayland Electron clipboard API adapted to asynchronous calls; native Wayland helper callbacks preserved. ESLint removed from the packaged runtime. User-tested build 48930517563; 539 renderer and 19 main tests passed, 2 upstream skips, parent-death control passed. Lockfiles imported byte-for-byte from that artifact. Publish the exact accepted AppImage and its audit reports, not the later CI rebuild. Known constraints and audit disposition: PRE-RELEASE-AUDIT.md.
