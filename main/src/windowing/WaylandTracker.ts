@@ -275,6 +275,8 @@ export class WaylandTracker extends EventEmitter {
   // global-shortcut names only when the set changes (see _doLoadKwinScript).
   private _lastAppliedShortcuts: string[] | null = null;
   private _didInitialClear = false;
+  private _disposing = false;
+  private _disposePromise: Promise<void> | null = null;
 
   constructor(private logger: Logger) {
     super();
@@ -343,24 +345,27 @@ export class WaylandTracker extends EventEmitter {
     // DBus signatures.
     class TrackerInterface extends dbus.interface.Interface {
       Geometry(x: number, y: number, w: number, h: number) {
+        if (tracker._disposing) return;
         tracker._bounds = { x, y, width: w, height: h };
         tracker.emit("geometry", tracker._bounds);
         debug("[WaylandTracker] Geometry", tracker._bounds);
       }
 
       ActiveWindow(role: string, snapshot: boolean) {
-        if (role !== "game" && role !== "overlay" && role !== "other") return;
+        if (tracker._disposing || (role !== "game" && role !== "overlay" && role !== "other")) return;
         tracker.emit("active-window", role as ActiveWindowRole, snapshot);
         debug("[WaylandTracker] active window", role, { snapshot });
       }
 
       Focus(focused: boolean) {
+        if (tracker._disposing) return;
         tracker._focused = focused;
         tracker.emit("focus", focused);
         debug("[WaylandTracker] Focus", focused);
       }
 
       Present(present: boolean) {
+        if (tracker._disposing) return;
         tracker._present = present;
         tracker.emit("present", present);
         debug("[WaylandTracker] Present", present);
@@ -372,6 +377,7 @@ export class WaylandTracker extends EventEmitter {
       }
 
       Hotkey(shortcut: string) {
+        if (tracker._disposing) return;
         debug("[WaylandTracker] Hotkey", shortcut);
         tracker.emit("hotkey", shortcut);
       }
@@ -402,11 +408,12 @@ export class WaylandTracker extends EventEmitter {
     activatePoe = false,
     activateOverlay = false,
   ): Promise<void> {
+    if (this._disposing) return;
     // Chain onto any in-flight load so reloads run strictly one-at-a-time.
     const next = this._loadChain
       .catch(() => {})
       .then(async () => {
-        await this._doLoadKwinScript(shortcuts, activatePoe, activateOverlay);
+        if (!this._disposing) await this._doLoadKwinScript(shortcuts, activatePoe, activateOverlay);
       });
     this._loadChain = next.catch(() => {});
     await next;
@@ -417,10 +424,11 @@ export class WaylandTracker extends EventEmitter {
     activatePoe = false,
     activateOverlay = false,
   ): Promise<void> {
-    if (!this.scriptPath || !this.bus) return;
+    if (this._disposing || !this.scriptPath || !this.bus) return;
 
     // Unload any previously loaded script
     await this._unloadKwinScript();
+    if (this._disposing) return;
 
     // Clear prior KGlobalAccel registrations when the shortcut set actually
     // changes (a hotkey was edited) or on the first load of this process (to
@@ -438,10 +446,12 @@ export class WaylandTracker extends EventEmitter {
       if (shortcuts.length > 0) this._lastAppliedShortcuts = shortcuts.slice();
     }
 
+    if (this._disposing) return;
     // Write the script
     const script = buildKwinScript(shortcuts, activatePoe, activateOverlay);
     await fs.writeFile(this.scriptPath, script, "utf-8");
     debug("[WaylandTracker] wrote KWin script to", this.scriptPath);
+    if (this._disposing) return;
 
     try {
       const scripting = (
@@ -453,6 +463,7 @@ export class WaylandTracker extends EventEmitter {
         // while the previous script is still loaded under the same plugin
         // name, KWin returns -1. Wait until KWin confirms it's gone.
         for (let i = 0; i < 40; i++) {
+          if (this._disposing) return null;
           const loaded = await scripting
             .isScriptLoaded("exiled-exchange-2-tracker")
             .catch(() => false);
@@ -464,6 +475,7 @@ export class WaylandTracker extends EventEmitter {
         // a proxy call with two args fails with "Expected 1 body elements for
         // signature 's' (got 2)". Call it directly with an explicit 'ss'
         // signature to pass both arguments.
+        if (this._disposing) return null;
         const reply = await this.bus!.call(
           new dbus.Message({
             destination: "org.kde.KWin",
@@ -478,12 +490,14 @@ export class WaylandTracker extends EventEmitter {
       };
 
       let id = await loadOnce();
+      if (this._disposing) return;
       // -1 means KWin still saw the script as loaded (lost the unload race).
       // Force another unload and retry once.
       if (id == null || id < 0) {
         await this._unloadKwinScript();
         id = await loadOnce();
       }
+      if (this._disposing) return;
       this._scriptId = id;
       debug("[WaylandTracker] loaded KWin script, id =", this._scriptId);
 
@@ -494,6 +508,7 @@ export class WaylandTracker extends EventEmitter {
           `/Scripting/Script${this._scriptId}`,
         );
         const scriptIface = scriptObj.getInterface("org.kde.kwin.Script");
+        if (this._disposing) return;
         await scriptIface.run();
         debug("[WaylandTracker] KWin script running");
       } else {
@@ -575,6 +590,7 @@ export class WaylandTracker extends EventEmitter {
   async setShortcuts(shortcuts: string[]): Promise<void> {
     // Wait for start() to complete before doing anything
     if (this._startPromise) await this._startPromise;
+    if (this._disposing) return;
 
     if (this._pausedShortcuts !== null) {
       // Paused: stash the new list for when we resume
@@ -589,14 +605,14 @@ export class WaylandTracker extends EventEmitter {
   }
 
   async pauseShortcuts(): Promise<void> {
-    if (this._pausedShortcuts !== null) return; // already paused
+    if (this._disposing || this._pausedShortcuts !== null) return; // already paused
     this._pausedShortcuts = this._shortcuts;
     debug("[WaylandTracker] pausing shortcuts");
     await this._loadKwinScript([], false, true);
   }
 
   async resumeShortcuts(activatePoe = true): Promise<void> {
-    if (this._pausedShortcuts === null) return; // not paused
+    if (this._disposing || this._pausedShortcuts === null) return; // not paused
     const shortcuts = this._pausedShortcuts;
     this._pausedShortcuts = null;
     debug("[WaylandTracker] resuming shortcuts");
@@ -604,7 +620,7 @@ export class WaylandTracker extends EventEmitter {
   }
 
   async abandonOverlay(): Promise<void> {
-    if (this._pausedShortcuts === null) return;
+    if (this._disposing || this._pausedShortcuts === null) return;
     this._pausedShortcuts = null;
     this._shortcuts = [];
     await this._loadKwinScript([]);
@@ -617,10 +633,24 @@ export class WaylandTracker extends EventEmitter {
   // Tear down on app quit. Unload the KWin tracker script so the global
   // shortcuts it registered (Ctrl+D, Shift+Space, ...) are no longer
   // grabbed once we exit, and drop our stale KGlobalAccel action names.
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    if (this._disposePromise) return this._disposePromise;
+    this._disposing = true;
+    this._disposePromise = this._dispose();
+    return this._disposePromise;
+  }
+
+  private async _dispose(): Promise<void> {
+    const startedAt = performance.now();
+    // Cancel queued loads, allow the one already executing to settle, then
+    // unload by name even if a load returned after shutdown began.
+    await this._startPromise?.catch(() => {});
     await this._loadChain.catch(() => {});
+    debug("[Shutdown] KWin queue drained", { elapsedMs: Math.round(performance.now() - startedAt) });
     await this._unloadKwinScript();
+    debug("[Shutdown] KWin unload requested", { elapsedMs: Math.round(performance.now() - startedAt) });
     await this._clearPriorShortcuts();
     this.bus?.disconnect();
+    debug("[Shutdown] KWin cleanup complete", { elapsedMs: Math.round(performance.now() - startedAt) });
   }
 }

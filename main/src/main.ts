@@ -20,6 +20,7 @@ import { installExtension, VUEJS_DEVTOOLS } from "electron-devtools-installer";
 import { FileWriter } from "./host-files/FileWriter";
 import { isKdeWayland } from "./windowing/WaylandTracker";
 import { YdotooldManager } from "./linux/YdotooldManager";
+import { debug } from "./debug";
 
 if (isKdeWayland()) {
   const previewData = path.join(app.getPath("appData"), "exiled-exchange-2-wayland-preview");
@@ -106,7 +107,9 @@ let ydotooldManager: YdotooldManager | null = null;
 
       // Clean up ydotoold on exit
       app.on("will-quit", () => {
+        debug("[Shutdown] stopping private input daemon");
         ydotooldManager?.stop();
+        debug("[Shutdown] input daemon stop requested");
       });
     }
 
@@ -117,19 +120,39 @@ let ydotooldManager: YdotooldManager | null = null;
     // KWin tracker script + clear its global shortcut registrations first,
     // so a dead script doesn't keep swallowing Ctrl+D / Shift+Space. Async
     // cleanup needs preventDefault; cap it so we never hang on exit.
-    let cleanedUp = false;
-    app.on("before-quit", (event) => {
-      if (cleanedUp) return;
-      event.preventDefault();
-      const finish = () => {
-        cleanedUp = true;
-        app.quit();
-      };
-      Promise.race([
-        poeWindow.dispose(),
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]).then(finish, finish);
-    });
+    if (poeWindow.isWayland) {
+      let quitState: "running" | "cleaning" | "done" = "running";
+      app.on("before-quit", (event) => {
+        if (quitState === "done") return;
+        event.preventDefault();
+        if (quitState === "cleaning") return;
+        quitState = "cleaning";
+        const startedAt = performance.now();
+        debug("[Shutdown] begin");
+        tray.destroy();
+        let timer: ReturnType<typeof setTimeout>;
+        const deadline = new Promise<"timeout">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), 1500);
+        });
+        void Promise.race([
+          poeWindow.dispose().then(() => "cleaned" as const),
+          deadline,
+        ]).then((result) => {
+          if (result === "timeout") {
+            logger.write("warn [Shutdown] KWin cleanup timed out");
+          }
+        }).catch((error) => {
+          logger.write("warn [Shutdown] KWin cleanup failed: " + String(error));
+        }).finally(() => {
+          clearTimeout(timer);
+          quitState = "done";
+          debug("[Shutdown] cleanup finished", { elapsedMs: Math.round(performance.now() - startedAt) });
+          app.quit();
+        });
+      });
+      app.on("will-quit", () => debug("[Shutdown] will-quit"));
+      app.on("quit", () => debug("[Shutdown] quit"));
+    }
     const appUpdater = new AppUpdater(eventPipe);
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const _httpProxy = new HttpProxy(server, logger);

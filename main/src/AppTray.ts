@@ -34,6 +34,10 @@ export class AppTray {
     });
   }
 
+  destroy() {
+    if (!this.tray.isDestroyed()) this.tray.destroy();
+  }
+
   rebuildMenu() {
     const contextMenu = Menu.buildFromTemplate([
       {

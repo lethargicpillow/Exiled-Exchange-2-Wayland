@@ -28,3 +28,6 @@ Default Wayland copy delay 10 ms and ydotool event delay 20 ms (override via EE2
 
 ## Preview 6
 Native Wayland clipboard polling uses asynchronous wl-paste invocations, serialized by completion, at 12 ms intervals. Upstream default first poll delay 48 ms maps to 12 ms on Wayland; non-default settings are preserved. Clipboard preparation, 10/20 ms key timings, restoration policy and KWin activation are unchanged. Disable hidden overlay renderer background throttling by default on Wayland (set EE2_BACKGROUND_THROTTLING=1 to compare); may increase background resource usage. EE2_DEBUG now includes monotonic main-process timestamps, clipboard preparation and poll timing, overlay show/focus events and renderer handler/two-animation-frame timing. Two animation frames are not proof of actual presentation by the compositor. Market data 404 not changed.
+
+## Preview 7
+Wayland-only shutdown: one cleanup sequence, immediately remove the tray and hide the overlay, ignore new hotkeys and focus messages, cancel queued KWin reloads and stop before sending new load/run calls once disposing. Preserve unload-by-name and global shortcut cleanup with the existing 1500 ms outer deadline. Add monotonic shutdown-stage logs. Normal copy/overlay behavior unchanged. No live shutdown verification yet; a deadline is not proof of compositor cleanup.

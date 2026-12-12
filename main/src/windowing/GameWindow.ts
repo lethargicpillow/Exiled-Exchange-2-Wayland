@@ -258,7 +258,13 @@ export class GameWindow extends EventEmitter {
       this._quitTimer = null;
     }
     if (this._waylandTracker) {
-      await this._waylandTracker.dispose();
+      const cleanup = this._waylandTracker.dispose();
+      this.isActive = false;
+      if (this._trackedWindow && !this._trackedWindow.isDestroyed()) {
+        this._trackedWindow.setIgnoreMouseEvents(true);
+        this._trackedWindow.hide();
+      }
+      await cleanup;
     }
   }
 }
