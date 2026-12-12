@@ -135,8 +135,10 @@ export class OverlayWindow {
       const isErr =
         level === "error" || level === "warning" || level === 2 || level === 3;
       if (isErr) {
+        // Never forward process-lifetime capability tokens in URLs or stacks.
+        const redact = (value: unknown) => String(value).replace(/((?:ee2-session|session)=)[a-f0-9]{64}/gi, "$1[redacted]");
         this.logger.write(
-          `error [renderer:${level}] ${message} (${sourceId}:${line})`,
+          `error [renderer:${level}] ${redact(message)} (${redact(sourceId)}:${line})`,
         );
       }
     });

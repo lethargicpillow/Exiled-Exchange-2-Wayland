@@ -7,7 +7,7 @@ import type {
 import { shallowRef } from "vue";
 import Sockette from "sockette";
 
-class HostTransport {
+export class HostTransport {
   private evBus = new EventTarget();
   private socket!: Sockette;
   private session = "";
@@ -30,12 +30,16 @@ class HostTransport {
     this.onEvent("MAIN->CLIENT::updater-state", (info) => {
       this.updateInfo.value = info;
     });
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.socket?.close();
+        reject(new Error("Local IPC connection timed out; reopen EE2 from the tray"));
+      }, 5000);
       this.socket = new Sockette(`ws://${window.location.host}/events?session=${this.session}`, {
         onmessage: (e) => {
           this.selfDispatch(JSON.parse(e.data));
         },
-        onopen: resolve,
+        onopen: () => { clearTimeout(timer); resolve(); },
       });
     });
   }
@@ -49,6 +53,8 @@ class HostTransport {
   }
 
   sendEvent(event: IpcEvent) {
+    // Browser settings render the same Vue tree, but are not the overlay.
+    if (!this.isElectron && event.name.startsWith("OVERLAY->MAIN::")) return;
     this.socket.send(JSON.stringify(event));
   }
 
@@ -73,6 +79,7 @@ class HostTransport {
 
   async getConfig(): Promise<string | null> {
     const response = await this.authFetch("/config");
+    if (!response.ok) throw new Error(`Local configuration request failed (HTTP ${response.status}); reopen EE2 from the tray`);
     const config = (await response.json()) as HostState;
     // TODO: refactor this
     this.version.value = config.version;
@@ -86,6 +93,7 @@ class HostTransport {
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
     });
+    if (!response.ok) throw new Error(`Local upload failed (HTTP ${response.status})`);
     const body = (await response.json()) as { name: string };
     return body.name;
   }
