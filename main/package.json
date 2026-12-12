@@ -1,6 +1,6 @@
 {
   "name": "exiled-exchange-2",
-  "version": "0.16.5-wayland.9.1",
+  "version": "0.16.5-wayland.10",
   "private": true,
   "scripts": {
     "dev": "node build/script.mjs",
@@ -31,19 +31,17 @@
     "@types/ws": "^8.5.3",
     "@wokwi/bmp-ts": "^3.0.0",
     "comlink": "^4.3.1",
-    "electron": "^40.10.6",
+    "electron": "45.7.0",
     "electron-builder": "^26.9.0",
     "electron-devtools-installer": "^4.0.0",
-    "electron-updater": "^6.8.3",
+    "electron-updater": "6.8.12",
     "esbuild": "^0.28.0",
     "ini": "^6.0.0",
     "eslint-config-prettier": "^9.1.0",
     "patch-package": "^8.0.1",
     "prettier": "3.4.2",
     "typescript": "5.9.x",
-    "ws": "^8.16.0"
-  },
-  "optionalDependencies": {
+    "ws": "8.23.2",
     "@typescript-eslint/eslint-plugin": "^5.0.0",
     "@typescript-eslint/parser": "^5.0.0",
     "eslint": "^8.21.0",
@@ -53,13 +51,16 @@
     "eslint-plugin-promise": "^6.0.0"
   },
   "overrides": {
-    "yauzl": "^3.3.1"
+    "yauzl": "^3.3.1",
+    "dbus-next": {
+      "xml2js": "0.6.2"
+    }
   },
   "allowScripts": {
     "electron-winstaller@5.4.0": true,
     "esbuild@0.28.0": true,
     "uiohook-napi@1.5.4": true,
     "electron-overlay-window@5.0.1": true,
-    "electron@40.10.6": true
+    "electron@45.7.0": true
   }
 }

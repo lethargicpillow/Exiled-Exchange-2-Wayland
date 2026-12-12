@@ -27,8 +27,8 @@
     "sockette": "^2.0.6",
     "tailwindcss": "3.x.x",
     "tippy.js": "^6.2.7",
-    "vue": "3.2.37",
-    "vue-i18n": "^10.0.8",
+    "vue": "3.5.47",
+    "vue-i18n": "11.4.29",
     "vue3-apexcharts": "~1.1.1",
     "vuedraggable": "4.1.0"
   },
