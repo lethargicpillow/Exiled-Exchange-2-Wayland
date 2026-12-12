@@ -1,6 +1,7 @@
 import type { Server } from "http";
 import { app, net, session } from "electron";
 import type { Logger } from "./RemoteLogger";
+import { httpAuthorized } from "./LocalAccess";
 
 const PROXY_HOSTS = [
   { host: "www.pathofexile.com", official: true },
@@ -24,6 +25,7 @@ export class HttpProxy {
   constructor(server: Server, logger: Logger) {
     server.addListener("request", (req, res) => {
       if (!req.url?.startsWith("/proxy/")) return;
+      if (!httpAuthorized(req, res)) return;
       const host = req.url.split("/", 3)[2];
 
       const official = PROXY_HOSTS.find(
@@ -36,6 +38,7 @@ export class HttpProxy {
           key.startsWith("sec-") ||
           key === "host" ||
           key === "origin" ||
+          key === "authorization" ||
           key === "content-length"
         ) {
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete

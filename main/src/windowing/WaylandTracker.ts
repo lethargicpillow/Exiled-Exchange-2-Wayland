@@ -312,8 +312,53 @@ export class WaylandTracker extends EventEmitter {
       this.bus = dbus.sessionBus();
       debug("[WaylandTracker] connected to session bus");
 
-      // Register our DBus service
-      await this.bus.requestName(SERVICE, 0);
+      // The bus assigns unique sender names; never trust a callback's payload
+      // as proof of compositor identity. Invalidate on KWin owner change.
+      const bus = this.bus;
+      let kwinOwner: string | undefined;
+      let ownerChanged = false;
+      bus.on("error", (error) => {
+        kwinOwner = undefined;
+        this._focused = false;
+        this.emit("focus", false);
+        this.logger.write("error [WaylandTracker] DBus connection: " + String(error));
+      });
+      bus.on("message", (msg) => {
+        if (msg.sender === "org.freedesktop.DBus" &&
+            msg.interface === "org.freedesktop.DBus" &&
+            msg.member === "NameOwnerChanged" && msg.body?.[0] === "org.kde.KWin") {
+          ownerChanged = true;
+          kwinOwner = undefined;
+          this._focused = false;
+          this.emit("focus", false);
+          this.logger.write("warn [WaylandTracker] KWin owner changed; restart EE2");
+        }
+      });
+      await bus.call(new dbus.Message({
+        destination: "org.freedesktop.DBus", path: "/org/freedesktop/DBus",
+        interface: "org.freedesktop.DBus", member: "AddMatch", signature: "s",
+        body: ["type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.KWin'"],
+      }));
+      const ownerReply = await bus.call(new dbus.Message({
+        destination: "org.freedesktop.DBus", path: "/org/freedesktop/DBus",
+        interface: "org.freedesktop.DBus", member: "GetNameOwner", signature: "s",
+        body: ["org.kde.KWin"],
+      }));
+      const owner = ownerReply?.body?.[0];
+      if (ownerChanged || typeof owner !== "string" || !owner.startsWith(":")) throw new Error("Cannot establish KWin owner");
+      kwinOwner = owner;
+      bus.addMethodHandler((msg: dbus.Message) => {
+        if (msg.path !== OBJECT) return false;
+        if (kwinOwner && msg.sender === kwinOwner) return false;
+        // dbus-next 0.10.2 declarations incorrectly type newError's first
+        // parameter as string; runtime expects the original Message.
+        bus.send(dbus.Message.newError(msg as unknown as string, "org.freedesktop.DBus.Error.AccessDenied", "KWin sender required"));
+        return true;
+      });
+
+      // DO_NOT_QUEUE: do not activate a stale second service later.
+      const result = await bus.requestName(SERVICE, 4);
+      if (result !== 1 && result !== 4) throw new Error("Tracker service already owned");
       debug("[WaylandTracker] acquired service name", SERVICE);
 
       // Create the interface

@@ -14,7 +14,8 @@
 </template>
 
 <script setup lang="ts">
-import { shallowRef, computed } from "vue";
+import { shallowRef, watch } from "vue";
+import { Host } from "../background/IPC";
 
 const props = defineProps<{
   src: string;
@@ -22,15 +23,21 @@ const props = defineProps<{
 }>();
 
 const isHovered = shallowRef(false);
-const resolvedSrc = computed(() => {
-  if (props.src.includes("://")) {
-    return props.src;
-  } else {
-    return props.src.length < 32
-      ? `${import.meta.env.BASE_URL}images/${props.src}`
-      : `/uploads/${props.src}`;
+const resolvedSrc = shallowRef("");
+watch(() => props.src, (src, _, onCleanup) => {
+  if (src.includes("://") || src.length < 32) {
+    resolvedSrc.value = src.includes("://") ? src : `${import.meta.env.BASE_URL}images/${src}`;
+    return;
   }
-});
+  resolvedSrc.value = "";
+  const controller = new AbortController();
+  let objectUrl: string | undefined;
+  onCleanup(() => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); });
+  void Host.authFetch(`/uploads/${encodeURIComponent(src)}`, { signal: controller.signal })
+    .then(r => { if (!r.ok) throw new Error("Image load failed"); return r.blob(); })
+    .then(blob => { if (!controller.signal.aborted) { objectUrl = URL.createObjectURL(blob); resolvedSrc.value = objectUrl; } })
+    .catch(() => {});
+}, { immediate: true });
 </script>
 
 <style lang="postcss" module>

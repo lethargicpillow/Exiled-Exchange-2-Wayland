@@ -47,12 +47,14 @@ jobs:
           npm ci
           npm run build
           npm run test -- --run
+          npm audit --json > "$RUNNER_TEMP/renderer-audit.json" || test -s "$RUNNER_TEMP/renderer-audit.json"
       - name: Main
         working-directory: main
         run: |
           npm ci
           npm run build
-          node --test tests/wayland-activation.test.mjs
+          node --test tests/*.test.mjs
+          npm audit --json > "$RUNNER_TEMP/main-audit.json" || test -s "$RUNNER_TEMP/main-audit.json"
           bash build/collect-linux-deps.sh
           mkdir -p build/linux-bin/licenses
           git -C "$RUNNER_TEMP/wl-clipboard" archive --format=tar.gz --prefix=wl-clipboard-2.3.0/ HEAD > build/linux-bin/licenses/wl-clipboard-2.3.0-source.tar.gz
@@ -66,6 +68,7 @@ jobs:
           mkdir -p artifacts
           cp main/dist/*.AppImage artifacts/
           cp main/package-lock.json artifacts/main-package-lock.json
+          cp "$RUNNER_TEMP/main-audit.json" "$RUNNER_TEMP/renderer-audit.json" artifacts/
           cd artifacts
           sha256sum *.AppImage > SHA256SUMS
       - uses: actions/upload-artifact@v7

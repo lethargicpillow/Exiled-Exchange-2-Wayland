@@ -10,11 +10,20 @@ import Sockette from "sockette";
 class HostTransport {
   private evBus = new EventTarget();
   private socket!: Sockette;
+  private session = "";
   logs = shallowRef("");
   version = shallowRef("0.0.00000");
   updateInfo = shallowRef<UpdateInfo>({ state: "initial" });
 
   async init() {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const token = fragment.get("ee2-session");
+    if (token) {
+      sessionStorage.setItem("ee2-session", token);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    this.session = sessionStorage.getItem("ee2-session") ?? "";
+    if (!/^[a-f0-9]{64}$/.test(this.session)) throw new Error("Open EE2 from its tray to establish a local session");
     this.onEvent("MAIN->CLIENT::log-entry", (entry) => {
       this.logs.value += entry.message;
     });
@@ -22,7 +31,7 @@ class HostTransport {
       this.updateInfo.value = info;
     });
     await new Promise((resolve) => {
-      this.socket = new Sockette(`ws://${window.location.host}/events`, {
+      this.socket = new Sockette(`ws://${window.location.host}/events?session=${this.session}`, {
         onmessage: (e) => {
           this.selfDispatch(JSON.parse(e.data));
         },
@@ -63,7 +72,7 @@ class HostTransport {
   }
 
   async getConfig(): Promise<string | null> {
-    const response = await fetch("/config");
+    const response = await this.authFetch("/config");
     const config = (await response.json()) as HostState;
     // TODO: refactor this
     this.version.value = config.version;
@@ -72,7 +81,7 @@ class HostTransport {
   }
 
   async importFile(file: File): Promise<string> {
-    const response = await fetch(`/uploads/${file.name}`, {
+    const response = await this.authFetch(`/uploads/${encodeURIComponent(file.name)}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
@@ -81,8 +90,15 @@ class HostTransport {
     return body.name;
   }
 
+  authFetch = (url: string, init?: RequestInit): Promise<Response> => {
+    if (!url.startsWith("/") || url.startsWith("//")) throw new Error("Local URL required");
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", `Bearer ${this.session}`);
+    return window.fetch(url, { ...init, headers, redirect: "error" });
+  };
+
   proxy: (typeof window)["fetch"] = async (url, init) => {
-    return await window.fetch(`/proxy/${url as string}`, init);
+    return this.authFetch(`/proxy/${url as string}`, init);
   };
 
   get isElectron() {

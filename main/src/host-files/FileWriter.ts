@@ -95,6 +95,7 @@ export class FileWriter {
       if (!existsSync(this.uploadsPath)) {
         await fs.mkdir(this.uploadsPath, { recursive: true });
       }
+      if (!name || name === "." || name === ".." || /[\\/\0]/.test(name)) throw new Error("Invalid session filename");
       const filePath = path.join(this.uploadsPath, name + ".csv");
       if (await this.openChannel(filePath, FileChannel.Item)) {
         this.writeLine(header, FileChannel.Item);

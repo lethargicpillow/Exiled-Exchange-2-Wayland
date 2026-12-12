@@ -313,7 +313,7 @@ export class Shortcuts {
           .then((clipboard) => {
             debug("[Shortcuts] item clipboard received");
             this.areaTracker.removeListeners();
-            this.server.sendEventTo("last-active", {
+            this.server.sendEventTo(USE_COMPOSITOR_HOTKEYS && !process.argv.includes("--no-overlay") ? "overlay" : "last-active", {
               name: "MAIN->CLIENT::item-text",
               payload: {
                 target: action.target,

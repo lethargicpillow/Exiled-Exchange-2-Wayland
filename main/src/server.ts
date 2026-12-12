@@ -1,4 +1,6 @@
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocketServer, WebSocket } from "ws";
+import { configureLocalAccess, httpAuthorized, localOriginAllowed, roleForToken, type ClientRole } from "./LocalAccess";
+import { decodeClientEvent } from "./IpcValidation";
 import { type AddressInfo } from "net";
 import { createServer } from "http";
 import { EventEmitter } from "events";
@@ -12,8 +14,10 @@ import type { AppUpdater } from "./AppUpdater";
 import type { Logger } from "./RemoteLogger";
 
 export const server = createServer();
-const websocketServer = new WebSocketServer({ noServer: true });
-let lastActiveClient: WebSocket;
+const websocketServer = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+let lastActiveClient: WebSocket | undefined;
+let overlayClient: WebSocket | undefined;
+const clientRoles = new WeakMap<WebSocket, ClientRole>();
 
 addFileUploadRoutes(server);
 
@@ -26,13 +30,24 @@ if (!process.env.VITE_DEV_SERVER_URL) {
     )
       return;
 
-    const filePath = req.url === "/" ? "/index.html" : req.url!;
+    if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405).end(); return; }
+    let filePath: string;
+    try {
+      filePath = decodeURIComponent(new URL(req.url!, "http://localhost").pathname);
+    } catch { res.writeHead(400).end(); return; }
+    if (filePath === "/") filePath = "/index.html";
+    const resolved = path.resolve(__dirname, "." + filePath);
+    if (!resolved.startsWith(path.resolve(__dirname) + path.sep) || filePath.includes("\\") || filePath.includes("\0")) { res.writeHead(403).end(); return; }
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) { res.writeHead(404).end(); return; }
     switch (path.extname(filePath)) {
       case ".html":
         res.setHeader("content-type", "text/html");
         break;
       case ".js":
         res.setHeader("content-type", "text/javascript");
+        break;
+      case ".css":
+        res.setHeader("content-type", "text/css");
         break;
       case ".json":
         res.setHeader("content-type", "application/json");
@@ -42,7 +57,10 @@ if (!process.env.VITE_DEV_SERVER_URL) {
         break;
     }
 
-    fs.createReadStream(path.join(__dirname, filePath)).pipe(res);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    if (req.method === "HEAD") { res.end(); return; }
+    fs.createReadStream(resolved).on("error", () => res.destroy()).pipe(res);
   });
 }
 
@@ -56,16 +74,17 @@ export function onEventAnyClient<Name extends IpcEvent["name"]>(
 }
 
 export function sendEventTo(
-  target: "last-active" | "any" | "broadcast",
+  target: "last-active" | "any" | "broadcast" | "overlay",
   event: IpcEvent,
 ) {
   const msg = JSON.stringify(event);
   if (target === "broadcast") {
     for (const client of websocketServer.clients) {
-      client.send(msg);
+      if (client.readyState === WebSocket.OPEN) client.send(msg);
     }
   } else {
-    lastActiveClient.send(msg);
+    const client = target === "overlay" ? overlayClient : lastActiveClient;
+    if (client?.readyState === WebSocket.OPEN) client.send(msg);
   }
 }
 
@@ -79,10 +98,15 @@ export const eventPipe = {
 };
 
 server.on("upgrade", (req, socket, head) => {
-  if (req.url !== "/events") {
-    return req.destroy();
+  let url: URL;
+  try { url = new URL(req.url!, "http://localhost"); } catch { return socket.destroy(); }
+  const role = roleForToken(url.searchParams.get("session"));
+  if (url.pathname !== "/events" || !role || !localOriginAllowed(req.headers.host, req.headers.origin, true)) {
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    return;
   }
   websocketServer.handleUpgrade(req, socket, head, (ws) => {
+    clientRoles.set(ws, role);
     websocketServer.emit("connection", ws, req);
   });
 });
@@ -94,20 +118,25 @@ export async function startServer(
   const configStore = new ConfigStore(eventPipe);
 
   websocketServer.on("connection", (socket) => {
+    const role = clientRoles.get(socket);
+    if (!role) { socket.close(1008); return; }
     lastActiveClient = socket;
-    socket.on("message", (bytes) => {
-      // eslint-disable-next-line @typescript-eslint/no-base-to-string
-      const event = JSON.parse(bytes.toString("utf-8")) as IpcEvent;
-      if (event.name === "CLIENT->MAIN::used-recently") {
-        lastActiveClient = socket;
-      }
+    if (role === "overlay") {
+      const previous = overlayClient;
+      overlayClient = socket;
+      previous?.close(1000);
+    }
+    socket.on("message", (bytes, isBinary) => {
+      const event = !isBinary && decodeClientEvent(bytes.toString("utf-8"), role);
+      if (!event) { socket.close(1008, "Invalid IPC event"); return; }
+      if (event.name === "CLIENT->MAIN::used-recently") lastActiveClient = socket;
       evBus.emit(event.name, event.payload);
     });
     socket.on("close", () => {
-      const clients = websocketServer.clients;
-      if (clients.size === 1) {
-        lastActiveClient = clients.values().next().value!;
-        evBus.emit("CLIENT->MAIN::used-recently", { isOverlay: true });
+      if (overlayClient === socket) overlayClient = undefined;
+      if (lastActiveClient === socket) {
+        lastActiveClient = overlayClient ?? [...websocketServer.clients].find(c => c.readyState === WebSocket.OPEN);
+        if (lastActiveClient) evBus.emit("CLIENT->MAIN::used-recently", { isOverlay: clientRoles.get(lastActiveClient) === "overlay" });
       }
     });
     sendEventTo("last-active", {
@@ -118,6 +147,8 @@ export async function startServer(
 
   server.addListener("request", async (req, res) => {
     if (req.url === "/config") {
+      if (!httpAuthorized(req, res)) return;
+      res.setHeader("cache-control", "no-store");
       res.setHeader("content-type", "application/json");
       const resBody: HostState = {
         version: app.getVersion(),
@@ -138,12 +169,15 @@ export async function startServer(
     if (portArg) port = parseInt(portArg, 10);
   }
 
+  if (host !== "127.0.0.1" && host !== "localhost") throw new Error("EE2 IPC is loopback-only");
   return await new Promise((resolve, reject) => {
     server
       .listen({ port, host })
       .once("error", reject)
       .once("listening", () => {
-        resolve((server.address() as AddressInfo).port);
+        const actualPort = (server.address() as AddressInfo).port;
+        configureLocalAccess(actualPort, process.env.VITE_DEV_SERVER_URL);
+        resolve(actualPort);
       });
   });
 }

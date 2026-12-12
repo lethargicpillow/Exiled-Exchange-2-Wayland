@@ -2,6 +2,7 @@ import path from "path";
 import { app, Tray, Menu, shell, nativeImage, dialog } from "electron";
 import type { ServerEvents } from "./server";
 import { isKdeWayland } from "./windowing/WaylandTracker";
+import { clientUrl } from "./LocalAccess";
 
 export class AppTray {
   public overlayKey = "Shift + Space";
@@ -44,7 +45,7 @@ export class AppTray {
         label: "Settings/League",
         click: () => {
           if (isKdeWayland()) {
-            shell.openExternal(`http://localhost:${this.serverPort}`);
+            if (this.serverPort) shell.openExternal(clientUrl(this.serverPort, "browser"));
             return;
           }
           dialog.showMessageBox({
@@ -56,7 +57,7 @@ export class AppTray {
       {
         label: "Open in Browser",
         click: () => {
-          shell.openExternal(`http://localhost:${this.serverPort}`);
+          if (this.serverPort) shell.openExternal(clientUrl(this.serverPort, "browser"));
         },
       },
       { type: "separator" },

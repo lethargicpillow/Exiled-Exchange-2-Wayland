@@ -31,3 +31,6 @@ Native Wayland clipboard polling uses asynchronous wl-paste invocations, seriali
 
 ## Preview 7
 Wayland-only shutdown: one cleanup sequence, immediately remove the tray and hide the overlay, ignore new hotkeys and focus messages, cancel queued KWin reloads and stop before sending new load/run calls once disposing. Preserve unload-by-name and global shortcut cleanup with the existing 1500 ms outer deadline. Add monotonic shutdown-stage logs. Normal copy/overlay behavior unchanged. No live shutdown verification yet; a deadline is not proof of compositor cleanup.
+
+## Preview 8 — IPC hardening
+Pin callbacks to the D-Bus unique owner of org.kde.KWin; invalidate on owner change. Local HTTP data routes and WebSocket use separate random process-lifetime capabilities for browser and overlay; open browser from tray. Reject foreign Host/Origin and invalid client messages. Game item events target the authenticated overlay, not the most recently active browser. Protect uploaded image reads and path validation. This is a same-user desktop application, not isolation from hostile processes running as the same UID. Audit JSON included in CI artifact; remaining findings require classification. Runtime acceptance pending.

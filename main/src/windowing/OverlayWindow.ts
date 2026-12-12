@@ -6,6 +6,7 @@ import type { Logger } from "../RemoteLogger";
 import type { GameWindow } from "./GameWindow";
 import { WAYLAND_OVERLAY_TITLE } from "./WaylandTracker";
 import { debug } from "../debug";
+import { clientUrl } from "../LocalAccess";
 import { observeActivation, type ActivationState } from "./WaylandOverlayActivation";
 
 export class OverlayWindow {
@@ -142,8 +143,7 @@ export class OverlayWindow {
   }
 
   loadAppPage(port: number) {
-    const url =
-      process.env.VITE_DEV_SERVER_URL || `http://localhost:${port}/index.html`;
+    const url = clientUrl(port, this.window ? "overlay" : "browser");
 
     if (!this.window) {
       shell.openExternal(url);
