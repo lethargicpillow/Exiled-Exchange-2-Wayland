@@ -169,10 +169,28 @@ export const usePoeninja = createGlobalState(() => {
       isLoading.value = true;
       downloadController = new AbortController();
 
-      ITEM_DROP.value = JSON.parse(
-        await Host.proxy("api.exiledexchange2.dev/proxy/data/item-drop.json", {
-          signal: downloadController.signal,
-        }).then((r) => r.text()),
+      // Report status and size, not response contents (which may contain private data).
+      const signal = downloadController.signal;
+      const readData = async (endpoint: string) => {
+        const response = await Host.proxy(endpoint, { signal });
+        const body = await response.text();
+        const description = endpoint + " HTTP " + response.status +
+          " content-type=" + (response.headers.get("content-type") ?? "unknown") +
+          " chars=" + body.length;
+        if (!response.ok || !body.trim()) {
+          throw new Error("[Prices] Invalid response: " + description);
+        }
+        return { body, description };
+      };
+      const parseData = <T>(data: { body: string; description: string }): T => {
+        try {
+          return JSON.parse(data.body) as T;
+        } catch (error) {
+          throw new Error("[Prices] Invalid JSON: " + data.description + ": " + String(error));
+        }
+      };
+      ITEM_DROP.value = parseData<typeof ITEM_DROP.value>(
+        await readData("api.exiledexchange2.dev/proxy/data/item-drop.json"),
       );
 
       availableCoreCurrencies.value = getAvailableCoreCurrencies().map(
@@ -188,25 +206,19 @@ export const usePoeninja = createGlobalState(() => {
         selectedCoreCurrencyId.value = "exalted";
       }
 
-      const ninjaSchema: NinjaSchema = JSON.parse(
-        await Host.proxy(
-          "api.exiledexchange2.dev/proxy/data/namespaceMap.json",
-          {
-            signal: downloadController.signal,
-          },
-        ).then((r) => r.text()),
+      const ninjaSchema = parseData<NinjaSchema>(
+        await readData("api.exiledexchange2.dev/proxy/data/namespaceMap.json"),
       );
-      const response = await Host.proxy(
+      const overview = await readData(
         `api.exiledexchange2.dev/proxy/${selectedLeagueToUrl(true)}/overviewData.json`,
-        {
-          signal: downloadController.signal,
-        },
       );
-      const jsonBlob = await response.text();
-
-      const ninjaXchg = parseXchg(jsonBlob);
-
-      PRICES_DB = splitJsonBlob(jsonBlob, ninjaSchema);
+      let ninjaXchg: NinjaXchgRates;
+      try {
+        ninjaXchg = parseXchg(overview.body);
+        PRICES_DB = splitJsonBlob(overview.body, ninjaSchema);
+      } catch (error) {
+        throw new Error("[Prices] Invalid overview: " + overview.description + ": " + String(error));
+      }
 
       // TODO: update to search for requested currency instead of divine
       const divineRates = ninjaXchg.rates;

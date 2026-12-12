@@ -333,8 +333,8 @@ export class Shortcuts {
       // modifier before C reaches Wine. Delay a single copy attempt, avoid
       // blind retry bursts. This is a timing probe, not proof of key release.
       if (isKdeWayland()) {
-        const requested = Number(process.env.EE2_COPY_DELAY_MS ?? "350");
-        const delay = Number.isFinite(requested) ? Math.max(0, Math.min(1500, requested)) : 350;
+        const requested = Number(process.env.EE2_COPY_DELAY_MS ?? "10");
+        const delay = Number.isFinite(requested) ? Math.max(0, Math.min(1500, requested)) : 10;
         debug("[Shortcuts] delaying single copy", delay);
         setTimeout(copy, delay);
       } else {

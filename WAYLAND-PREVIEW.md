@@ -22,3 +22,6 @@ Build wl-clipboard 2.3.0 from pinned source with ext-data-control and remove the
 
 ## Preview 4
 Do not dismiss an opening Wayland overlay on the KWin inventory game-focus snapshot. Track compositor active-window role separately from raw game focus; wait for overlay role acknowledgment, and bound opening to two seconds. Actual return to game or switch to another application dismisses it; only explicit dismissal asks KWin to refocus the game. Add seven pure activation reducer tests. Copy timings and clipboard implementation are unchanged from preview 3. Reducer tests are not live KWin tests.
+
+## Preview 5
+Default Wayland copy delay 10 ms and ydotool event delay 20 ms (override via EE2_COPY_DELAY_MS and EE2_KEY_DELAY_MS, respectively). Keep modifier cleanup and serial batches. Add contextual HTTP status, content type and body length diagnostics for Prices data loader; do not log response content. No claim that this identifies the runtime JSON error until reproduced. Overlay activation state machine unchanged.
