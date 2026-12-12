@@ -167,7 +167,7 @@ function scheduleFlush() {
 
     // Convert to ydotool key arguments: each event is "<evdev_code>:<state>"
     // where state is 1 for down and 0 for up.
-    const args = ["key", "--key-delay", "30"];
+    const args = ["key", "--key-delay", "100"];
     let pushed = 0;
     for (const ev of events) {
       const code = NAME_TO_EVDEV[ev.name];

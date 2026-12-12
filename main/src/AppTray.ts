@@ -1,6 +1,7 @@
 import path from "path";
 import { app, Tray, Menu, shell, nativeImage, dialog } from "electron";
 import type { ServerEvents } from "./server";
+import { isKdeWayland } from "./windowing/WaylandTracker";
 
 export class AppTray {
   public overlayKey = "Shift + Space";
@@ -38,6 +39,10 @@ export class AppTray {
       {
         label: "Settings/League",
         click: () => {
+          if (isKdeWayland()) {
+            shell.openExternal(`http://localhost:${this.serverPort}`);
+            return;
+          }
           dialog.showMessageBox({
             title: "Settings",
             message: `Open Path of Exile 2 and press "${this.overlayKey}". Click on the button with cog icon there.`,

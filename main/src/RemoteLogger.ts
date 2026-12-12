@@ -8,6 +8,7 @@ export class Logger {
   write(message: string) {
     message = `[${new Date().toLocaleTimeString()}] ${message}\n`;
     this.history += message;
+    if (process.env.EE2_DEBUG) process.stdout.write(message);
     this.server.sendEventTo("broadcast", {
       name: "MAIN->CLIENT::log-entry",
       payload: { message },

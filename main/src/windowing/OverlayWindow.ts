@@ -4,18 +4,13 @@ import { OVERLAY_WINDOW_OPTS } from "electron-overlay-window";
 import type { ServerEvents } from "../server";
 import type { Logger } from "../RemoteLogger";
 import type { GameWindow } from "./GameWindow";
-import { InputProxy } from "./InputProxy";
+import { WAYLAND_OVERLAY_TITLE } from "./WaylandTracker";
+import { debug } from "../debug";
 
 export class OverlayWindow {
   public isInteractable = false;
   public wasUsedRecently = true;
   private window?: BrowserWindow;
-  // KDE Wayland only. See InputProxy for the rationale; in short, the main
-  // window is focusable:false (needed for visibility above PoE2's fullscreen
-  // Wayland surface), so we can't receive keyboard input directly. The proxy
-  // is an invisible focusable window that grabs Wayland keyboard focus on
-  // our behalf and forwards keystrokes into the main window via executeJavaScript.
-  private inputProxy?: InputProxy;
   private overlayKey: string = "Shift + Space";
   private isOverlayKeyUsed = false;
   private shouldShowOverlay = true;
@@ -31,6 +26,13 @@ export class OverlayWindow {
       this.assertGameActive,
     );
     this.poeWindow.on("active-change", this.handlePoeWindowActiveChange);
+    this.poeWindow.on("context-change", (inContext) => {
+      if (!this.poeWindow.isWayland || inContext || !this.isInteractable) return;
+      this.isInteractable = false;
+      this.poeWindow.focusTarget();
+      void this.poeWindow.abandonOverlay();
+      this.publishFocus(false);
+    });
     this.poeWindow.onAttach(this.handleOverlayAttached);
 
     this.server.onEventAnyClient("CLIENT->MAIN::used-recently", (e) => {
@@ -57,7 +59,9 @@ export class OverlayWindow {
       ...OVERLAY_WINDOW_OPTS,
       ...(isLinux
         ? {
-            focusable: false,
+            title: WAYLAND_OVERLAY_TITLE,
+            show: false,
+            focusable: true,
             skipTaskbar: true,
             hasShadow: false,
           }
@@ -79,9 +83,11 @@ export class OverlayWindow {
       ]),
     );
 
-    // Create InputProxy for KDE Wayland keyboard input forwarding
-    if (isLinux && this.poeWindow.isWayland) {
-      this.inputProxy = new InputProxy(this.window, this.assertGameActive);
+    if (isLinux) {
+      this.window.on("page-title-updated", (event) => event.preventDefault());
+      this.window.setTitle(WAYLAND_OVERLAY_TITLE);
+      this.window.on("focus", () => debug("[Overlay] native focus"));
+      this.window.on("blur", () => debug("[Overlay] native blur"));
     }
 
     this.window.webContents.on("before-input-event", this.handleExtraCommands);
@@ -142,22 +148,19 @@ export class OverlayWindow {
       this.showOverlay();
       this.poeWindow.activateOverlay();
       this.poeWindow.isActive = false;
-      // Show InputProxy so we can receive keyboard input on Wayland
-      this.inputProxy?.show();
-      // Pause KWin shortcut grabs so keys reach InputProxy for UI input
-      this.poeWindow.pauseShortcuts();
+      // Use the real overlay as the focus target, not a transparent proxy.
+      void this.poeWindow.pauseShortcuts();
+      if (this.poeWindow.isWayland) this.publishFocus(false);
     }
   };
 
   assertGameActive = () => {
     if (this.isInteractable) {
       this.isInteractable = false;
-      // Hide InputProxy first
-      this.inputProxy?.hide();
       this.poeWindow.focusTarget();
-      this.poeWindow.isActive = true;
-      // Resume KWin shortcut grabs
-      this.poeWindow.resumeShortcuts();
+      if (!this.poeWindow.isWayland) this.poeWindow.isActive = true;
+      else this.publishFocus(this.poeWindow.isActive);
+      void this.poeWindow.resumeShortcuts();
       this.syncWindowVisibility();
     }
   };
@@ -239,12 +242,15 @@ export class OverlayWindow {
   private handlePoeWindowActiveChange = (isActive: boolean) => {
     if (isActive && this.isInteractable) {
       this.isInteractable = false;
-      // PoE2 reclaimed focus by other means (e.g. user clicked game area).
-      // Hide InputProxy if it was showing.
-      this.inputProxy?.hide();
-      // Resume KWin shortcut grabs
-      this.poeWindow.resumeShortcuts();
+      if (this.poeWindow.isWayland) this.poeWindow.focusTarget();
+      void this.poeWindow.resumeShortcuts();
     }
+    this.publishFocus(isActive);
+    this.syncWindowVisibility();
+  };
+
+  private publishFocus(isActive: boolean) {
+    debug("[Overlay] focus", { game: isActive, overlay: this.isInteractable });
     this.server.sendEventTo("broadcast", {
       name: "MAIN->OVERLAY::focus-change",
       payload: {
@@ -254,11 +260,16 @@ export class OverlayWindow {
       },
     });
     this.isOverlayKeyUsed = false;
-    this.syncWindowVisibility();
-  };
+  }
 
   private syncWindowVisibility() {
-    if (!this.window || !this.hideOverlayOnBlur) return;
+    if (!this.window) return;
+    if (this.poeWindow.isWayland) {
+      if (this.isInteractable) this.showOverlay();
+      else if (this.window.isVisible()) this.window.hide();
+      return;
+    }
+    if (!this.hideOverlayOnBlur) return;
     if (this.isInteractable || (this.shouldShowOverlay && this.poeWindow.isActive)) {
       this.showOverlay();
     } else if (this.window.isVisible()) {
@@ -269,7 +280,8 @@ export class OverlayWindow {
   private showOverlay() {
     if (!this.window || this.window.isVisible()) return;
     if (!this.hideOverlayOnBlur && !this.poeWindow.isWayland) return;
-    this.window.showInactive();
+    if (this.poeWindow.isWayland) this.window.show();
+    else this.window.showInactive();
     if (!this.poeWindow.isWayland) this.window.setAlwaysOnTop(true, "screen-saver");
   }
 }

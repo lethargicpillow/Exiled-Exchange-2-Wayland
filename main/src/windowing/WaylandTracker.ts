@@ -9,6 +9,7 @@ import type { Logger } from "../RemoteLogger";
 const SERVICE = "org.exiled.ExiledExchange2";
 const OBJECT = "/Tracker";
 const IFACE = "org.exiled.ExiledExchange2.Tracker";
+export const WAYLAND_OVERLAY_TITLE = "EE2 Wayland Overlay";
 
 function buildKwinScript(
   shortcuts: string[],
@@ -32,7 +33,7 @@ function buildKwinScript(
   for (var k = 0; k < ol.length; k++) {
     var ow = ol[k];
     if (ow && isOverlayWindow(ow) && ow.frameGeometry &&
-        ow.caption === "EE2 Wayland InputProxy") {
+        ow.caption === "${WAYLAND_OVERLAY_TITLE}") {
       try { workspace.activeWindow = ow; } catch (e) {}
       break;
     }
@@ -62,7 +63,7 @@ function call(method) {
 // scripts CAN move windows, so we mirror PoE2's geometry onto the overlay.
 function isOverlayWindow(w) {
   if (!w) return false;
-  return (w.resourceClass || "").toLowerCase() === "exiled-exchange-2";
+  return w.caption === "${WAYLAND_OVERLAY_TITLE}";
 }
 
 var lastPoeGeo = null;
@@ -70,7 +71,7 @@ var lastPoeGeo = null;
 function findOverlay() {
   var l = workspace.windowList ? workspace.windowList() : workspace.clientList();
   for (var i = 0; i < l.length; i++) {
-    if (isOverlayWindow(l[i]) && l[i].caption !== "EE2 Wayland InputProxy") return l[i];
+    if (isOverlayWindow(l[i])) return l[i];
   }
   return null;
 }
@@ -99,8 +100,8 @@ function updateOverlayStacking() {
   if (!o) return;
   var aw = workspace.activeWindow;
   var inGame = !!(aw && (isPoeWindow(aw) || isOverlayWindow(aw)));
-  o.keepAbove = inGame;
   o.keepBelow = !inGame;
+  o.keepAbove = inGame;
   if (inGame) positionOverlay();
 }
 
@@ -151,7 +152,7 @@ var list = workspace.windowList ? workspace.windowList() : workspace.clientList(
 var foundPoe = false, foundOverlay = false;
 for (var i = 0; i < list.length; i++) {
   if (!foundPoe && isPoeWindow(list[i])) { trackPoe(list[i]); ${activateSnippet} foundPoe = true; }
-  else if (!foundOverlay && isOverlayWindow(list[i]) && list[i].caption !== "EE2 Wayland InputProxy") { trackOverlay(list[i]); foundOverlay = true; }
+  else if (!foundOverlay && isOverlayWindow(list[i])) { trackOverlay(list[i]); foundOverlay = true; }
 }
 
 // On the overlay-open (pause) reload, focus the InputProxy from the compositor.
@@ -162,14 +163,20 @@ var added = workspace.windowAdded || workspace.clientAdded;
 if (added) {
   added.connect(function (w) {
     if (isPoeWindow(w)) trackPoe(w);
-    else if (isOverlayWindow(w) && w.caption !== "EE2 Wayland InputProxy") trackOverlay(w);
+    else if (isOverlayWindow(w)) {
+      trackOverlay(w);
+      if (${activateOverlay ? "true" : "false"} && isPoeWindow(workspace.activeWindow)) workspace.activeWindow = w;
+    }
   });
 }
 
 // Whenever the active window changes, update overlay stacking so it stays
 // above the game but never floats over unrelated apps (console, browser, ...).
 if (workspace.windowActivated) {
-  workspace.windowActivated.connect(function () { updateOverlayStacking(); });
+  workspace.windowActivated.connect(function (w) {
+    updateOverlayStacking();
+    if (w) call("Context", !!(isPoeWindow(w) || isOverlayWindow(w)));
+  });
 }
 
 // Focus tracking is done per-PoE-window via w.activeChanged inside
@@ -329,6 +336,11 @@ export class WaylandTracker extends EventEmitter {
         debug("[WaylandTracker] Geometry", tracker._bounds);
       }
 
+      Context(inContext: boolean) {
+        tracker.emit("context", inContext);
+        debug("[WaylandTracker] context", inContext);
+      }
+
       Focus(focused: boolean) {
         tracker._focused = focused;
         tracker.emit("focus", focused);
@@ -360,6 +372,7 @@ export class WaylandTracker extends EventEmitter {
     TrackerInterface.configureMembers({
       methods: {
         Geometry: { inSignature: "iiii", outSignature: "" },
+        Context: { inSignature: "b", outSignature: "" },
         Focus: { inSignature: "b", outSignature: "" },
         Present: { inSignature: "b", outSignature: "" },
         Hello: { inSignature: "s", outSignature: "" },
@@ -574,6 +587,13 @@ export class WaylandTracker extends EventEmitter {
     this._pausedShortcuts = null;
     debug("[WaylandTracker] resuming shortcuts");
     await this._loadKwinScript(shortcuts, true);
+  }
+
+  async abandonOverlay(): Promise<void> {
+    if (this._pausedShortcuts === null) return;
+    this._pausedShortcuts = null;
+    this._shortcuts = [];
+    await this._loadKwinScript([]);
   }
 
   onHotkey(cb: (shortcut: string) => void): void {

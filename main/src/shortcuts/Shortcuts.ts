@@ -290,68 +290,45 @@ export class Shortcuts {
       const pressPosition =
         this.poeWindow.getCursorPoint() ?? screen.getCursorScreenPoint();
 
-      // Set once the clipboard yields an item, so the auto-retry below stops.
-      let copied = false;
-      let copyFinished = false;
-
-      this.clipboard
-        .readItemText()
-        .then((clipboard) => {
-          copied = true;
-          this.areaTracker.removeListeners();
-          this.server.sendEventTo("last-active", {
-            name: "MAIN->CLIENT::item-text",
-            payload: {
-              target: action.target,
-              clipboard,
-              position: pressPosition,
-              focusOverlay: Boolean(action.focusOverlay),
-            },
-          });
-          if (isKdeWayland()) {
-            // On KDE Wayland the overlay window is only actually visible while
-            // it's active; a click-through overlay doesn't render its panel.
-            // The original gate (focusOverlay && wasUsedRecently) is false when
-            // the price-check is triggered from the game, so the panel stayed
-            // hidden until the user manually toggled the overlay (Shift+Space).
-            // Activate it here so the price-check shows immediately.
-            this.overlay.assertOverlayActive();
-          } else if (action.focusOverlay && this.overlay.wasUsedRecently) {
-            this.overlay.assertOverlayActive();
-          }
-        })
-        .catch(() => {})
-        .finally(() => { copyFinished = true; releaseCopyLock(); });
-
-      const pressedModKeys = entry.keepModKeys
-        ? entry.shortcut.split(" + ").filter((key) => isModKey(key))
-        : undefined;
-
-      if (isKdeWayland()) {
-        // The synthesized Ctrl+C occasionally doesn't land on PoE2 on the
-        // first try (focus/timing right after a previous overlay close), so
-        // the clipboard stays empty and the panel never opens -- the user
-        // learned to "press Ctrl+D a few times". Do those retries ourselves:
-        // re-synth the copy until the clipboard yields an item (copied) or the
-        // overlay has taken focus, up to a handful of tries. The interval must
-        // exceed one ydotool batch (~600ms, now serialized) so a retry never
-        // queues behind an in-flight batch; a successful copy lands and
-        // resolves well before the first interval elapses, so this only ever
-        // fires again when a copy genuinely missed.
-        const COPY_RETRIES = 3;
-        const COPY_RETRY_MS = 650;
-        const trySynthCopy = (attempt: number) => {
-          if (copied || copyFinished || this.overlay.isInteractable || !this.poeWindow.isActive) return;
-          pressKeysToCopyItemText(pressedModKeys, this.gameConfig.showModsKey);
-          if (attempt + 1 < COPY_RETRIES) {
-            setTimeout(() => {
-              trySynthCopy(attempt + 1);
-            }, COPY_RETRY_MS);
-          }
-        };
-        trySynthCopy(0);
-      } else {
+      const copy = () => {
+        if (isKdeWayland() && (!this.poeWindow.isActive || this.overlay.isInteractable)) {
+          releaseCopyLock();
+          return;
+        }
+        this.clipboard.readItemText()
+          .then((clipboard) => {
+            debug("[Shortcuts] item clipboard received");
+            this.areaTracker.removeListeners();
+            this.server.sendEventTo("last-active", {
+              name: "MAIN->CLIENT::item-text",
+              payload: {
+                target: action.target,
+                clipboard,
+                position: pressPosition,
+                focusOverlay: Boolean(action.focusOverlay),
+              },
+            });
+            if (isKdeWayland() ? this.poeWindow.isActive : action.focusOverlay && this.overlay.wasUsedRecently) {
+              this.overlay.assertOverlayActive();
+            }
+          })
+          .catch(() => debug("[Shortcuts] item clipboard not received"))
+          .finally(releaseCopyLock);
+        const pressedModKeys = entry.keepModKeys
+          ? entry.shortcut.split(" + ").filter((key) => isModKey(key))
+          : undefined;
         pressKeysToCopyItemText(pressedModKeys, this.gameConfig.showModsKey);
+      };
+      // The physical shortcut's Ctrl/Shift release can cancel the virtual
+      // modifier before C reaches Wine. Delay a single copy attempt, avoid
+      // blind retry bursts. This is a timing probe, not proof of key release.
+      if (isKdeWayland()) {
+        const requested = Number(process.env.EE2_COPY_DELAY_MS ?? "350");
+        const delay = Number.isFinite(requested) ? Math.max(0, Math.min(1500, requested)) : 350;
+        debug("[Shortcuts] delaying single copy", delay);
+        setTimeout(copy, delay);
+      } else {
+        copy();
       }
     } else if (
       entry.action.type === "ocr-text" &&

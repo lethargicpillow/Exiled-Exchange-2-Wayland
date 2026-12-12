@@ -6,7 +6,7 @@ import { debug } from "../debug";
 import type { Logger } from "../RemoteLogger";
 
 export interface GameWindow {
-  on: (event: "active-change", listener: (isActive: boolean) => void) => this;
+  on: (event: "active-change" | "context-change", listener: (isActive: boolean) => void) => this;
 }
 
 const ZERO_BOUNDS: Rectangle = { x: 0, y: 0, width: 0, height: 0 };
@@ -77,7 +77,11 @@ export class GameWindow extends EventEmitter {
       // electron-overlay-window normally handles initial show, click-through,
       // and alwaysOnTop in its attachByTitle path. We do them explicitly here.
       window?.setIgnoreMouseEvents(true);
-      window?.showInactive();
+      window?.hide();
+
+      this._waylandTracker.on("context", (inContext: boolean) => {
+        this.emit("context-change", inContext);
+      });
 
       this._waylandTracker.on("focus", (focused: boolean) => {
         debug(`[GameWindow] wayland focus=${focused}`);
@@ -96,7 +100,7 @@ export class GameWindow extends EventEmitter {
             this._quitTimer = null;
             const w = this._trackedWindow;
             if (w && !w.isDestroyed() && !w.isVisible()) {
-              w.showInactive();
+              w.hide();
             }
           }
           return;
@@ -196,7 +200,7 @@ export class GameWindow extends EventEmitter {
     if (this._waylandTracker && this._trackedWindow) {
       // Return to click-through overlay mode
       this._trackedWindow.setIgnoreMouseEvents(true);
-      this._trackedWindow.setFocusable(false);
+      this._trackedWindow.hide();
       debug("[GameWindow] focusTarget (wayland)");
     } else {
       OverlayController.focusTarget();
@@ -234,6 +238,10 @@ export class GameWindow extends EventEmitter {
     if (this._waylandTracker) {
       await this._waylandTracker.resumeShortcuts();
     }
+  }
+
+  async abandonOverlay(): Promise<void> {
+    await this._waylandTracker?.abandonOverlay();
   }
 
   get isWayland(): boolean {
