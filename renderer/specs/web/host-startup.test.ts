@@ -17,6 +17,10 @@ vi.mock("sockette", () => ({
 const token = "a".repeat(64);
 
 async function fixture(electron: boolean, status = 200) {
+  // Import Vue/HostTransport in the real Node environment before installing
+  // a partial browser stub. Vue runtime-dom otherwise assumes document exists.
+  // Bypass the global Host mock, not the production transport.
+  const actual = await vi.importActual<{ HostTransport: typeof HostTransport }>("@/web/background/IPC");
   const location = new URL("http://localhost:45678/index.html#ee2-session=" + token);
   const values = new Map<string, string>();
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -33,8 +37,6 @@ async function fixture(electron: boolean, status = 200) {
     getItem: (key: string) => values.get(key) ?? null,
   });
   vi.stubGlobal("history", { replaceState: () => { location.hash = ""; } });
-  // The global test setup mocks Host. Import the real transport here.
-  const actual = await vi.importActual<{ HostTransport: typeof HostTransport }>("@/web/background/IPC");
   return { host: new actual.HostTransport(), fetchMock, location };
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
