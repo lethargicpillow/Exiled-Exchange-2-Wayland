@@ -4,9 +4,10 @@ import { OverlayController, AttachEvent } from "electron-overlay-window";
 import { WaylandTracker, isKdeWayland, Bounds } from "./WaylandTracker";
 import { debug } from "../debug";
 import type { Logger } from "../RemoteLogger";
+import type { ActiveWindowRole } from "./WaylandOverlayActivation";
 
 export interface GameWindow {
-  on: (event: "active-change" | "context-change", listener: (isActive: boolean) => void) => this;
+  on: (event: "active-change", listener: (isActive: boolean) => void) => this;
 }
 
 const ZERO_BOUNDS: Rectangle = { x: 0, y: 0, width: 0, height: 0 };
@@ -78,10 +79,6 @@ export class GameWindow extends EventEmitter {
       // and alwaysOnTop in its attachByTitle path. We do them explicitly here.
       window?.setIgnoreMouseEvents(true);
       window?.hide();
-
-      this._waylandTracker.on("context", (inContext: boolean) => {
-        this.emit("context-change", inContext);
-      });
 
       this._waylandTracker.on("focus", (focused: boolean) => {
         debug(`[GameWindow] wayland focus=${focused}`);
@@ -234,9 +231,13 @@ export class GameWindow extends EventEmitter {
     }
   }
 
-  async resumeShortcuts(): Promise<void> {
+  onWaylandActiveWindow(cb: (role: ActiveWindowRole, snapshot: boolean) => void) {
+    this._waylandTracker?.on("active-window", cb);
+  }
+
+  async resumeShortcuts(activatePoe = true): Promise<void> {
     if (this._waylandTracker) {
-      await this._waylandTracker.resumeShortcuts();
+      await this._waylandTracker.resumeShortcuts(activatePoe);
     }
   }
 

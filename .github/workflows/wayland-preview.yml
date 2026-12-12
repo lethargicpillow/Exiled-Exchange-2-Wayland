@@ -52,6 +52,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          node --test tests/wayland-activation.test.mjs
           bash build/collect-linux-deps.sh
           mkdir -p build/linux-bin/licenses
           git -C "$RUNNER_TEMP/wl-clipboard" archive --format=tar.gz --prefix=wl-clipboard-2.3.0/ HEAD > build/linux-bin/licenses/wl-clipboard-2.3.0-source.tar.gz

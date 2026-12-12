@@ -5,6 +5,7 @@ import path from "path";
 import * as dbus from "dbus-next";
 import { debug } from "../debug";
 import type { Logger } from "../RemoteLogger";
+import type { ActiveWindowRole } from "./WaylandOverlayActivation";
 
 const SERVICE = "org.exiled.ExiledExchange2";
 const OBJECT = "/Tracker";
@@ -34,7 +35,9 @@ function buildKwinScript(
     var ow = ol[k];
     if (ow && isOverlayWindow(ow) && ow.frameGeometry &&
         ow.caption === "${WAYLAND_OVERLAY_TITLE}") {
-      try { workspace.activeWindow = ow; } catch (e) {}
+      if (isPoeWindow(workspace.activeWindow) || isOverlayWindow(workspace.activeWindow)) {
+        try { workspace.activeWindow = ow; } catch (e) {}
+      }
       break;
     }
   }
@@ -64,6 +67,12 @@ function call(method) {
 function isOverlayWindow(w) {
   if (!w) return false;
   return w.caption === "${WAYLAND_OVERLAY_TITLE}";
+}
+
+function reportActiveWindow(w, snapshot) {
+  if (!w) return;
+  var role = isPoeWindow(w) ? "game" : isOverlayWindow(w) ? "overlay" : "other";
+  call("ActiveWindow", role, snapshot);
 }
 
 var lastPoeGeo = null;
@@ -175,9 +184,12 @@ if (added) {
 if (workspace.windowActivated) {
   workspace.windowActivated.connect(function (w) {
     updateOverlayStacking();
-    if (w) call("Context", !!(isPoeWindow(w) || isOverlayWindow(w)));
+    reportActiveWindow(w, false);
   });
 }
+
+// Report an inventory snapshot separately from real activation events.
+reportActiveWindow(workspace.activeWindow, true);
 
 // Focus tracking is done per-PoE-window via w.activeChanged inside
 // trackPoe (see comment there for why workspace-level activation events
@@ -336,9 +348,10 @@ export class WaylandTracker extends EventEmitter {
         debug("[WaylandTracker] Geometry", tracker._bounds);
       }
 
-      Context(inContext: boolean) {
-        tracker.emit("context", inContext);
-        debug("[WaylandTracker] context", inContext);
+      ActiveWindow(role: string, snapshot: boolean) {
+        if (role !== "game" && role !== "overlay" && role !== "other") return;
+        tracker.emit("active-window", role as ActiveWindowRole, snapshot);
+        debug("[WaylandTracker] active window", role, { snapshot });
       }
 
       Focus(focused: boolean) {
@@ -372,7 +385,7 @@ export class WaylandTracker extends EventEmitter {
     TrackerInterface.configureMembers({
       methods: {
         Geometry: { inSignature: "iiii", outSignature: "" },
-        Context: { inSignature: "b", outSignature: "" },
+        ActiveWindow: { inSignature: "sb", outSignature: "" },
         Focus: { inSignature: "b", outSignature: "" },
         Present: { inSignature: "b", outSignature: "" },
         Hello: { inSignature: "s", outSignature: "" },
@@ -582,12 +595,12 @@ export class WaylandTracker extends EventEmitter {
     await this._loadKwinScript([], false, true);
   }
 
-  async resumeShortcuts(): Promise<void> {
+  async resumeShortcuts(activatePoe = true): Promise<void> {
     if (this._pausedShortcuts === null) return; // not paused
     const shortcuts = this._pausedShortcuts;
     this._pausedShortcuts = null;
     debug("[WaylandTracker] resuming shortcuts");
-    await this._loadKwinScript(shortcuts, true);
+    await this._loadKwinScript(shortcuts, activatePoe);
   }
 
   async abandonOverlay(): Promise<void> {

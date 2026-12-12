@@ -6,6 +6,7 @@ import type { Logger } from "../RemoteLogger";
 import type { GameWindow } from "./GameWindow";
 import { WAYLAND_OVERLAY_TITLE } from "./WaylandTracker";
 import { debug } from "../debug";
+import { observeActivation, type ActivationState } from "./WaylandOverlayActivation";
 
 export class OverlayWindow {
   public isInteractable = false;
@@ -15,6 +16,8 @@ export class OverlayWindow {
   private isOverlayKeyUsed = false;
   private shouldShowOverlay = true;
   private hideOverlayOnBlur = false;
+  private activation: ActivationState = "closed";
+  private activationTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private server: ServerEvents,
@@ -26,12 +29,18 @@ export class OverlayWindow {
       this.assertGameActive,
     );
     this.poeWindow.on("active-change", this.handlePoeWindowActiveChange);
-    this.poeWindow.on("context-change", (inContext) => {
-      if (!this.poeWindow.isWayland || inContext || !this.isInteractable) return;
-      this.isInteractable = false;
-      this.poeWindow.focusTarget();
-      void this.poeWindow.abandonOverlay();
-      this.publishFocus(false);
+    this.poeWindow.onWaylandActiveWindow((role, snapshot) => {
+      const previous = this.activation;
+      this.activation = observeActivation(previous, role, snapshot);
+      if (previous === this.activation) return;
+      debug("[Overlay] activation", previous, "->", this.activation, role, { snapshot });
+      if (this.activation === "open") {
+        clearTimeout(this.activationTimer);
+        return;
+      }
+      if (this.activation === "closed") {
+        this.dismissWaylandOverlay(role === "game" ? "game" : "other");
+      }
     });
     this.poeWindow.onAttach(this.handleOverlayAttached);
 
@@ -143,18 +152,38 @@ export class OverlayWindow {
   }
 
   assertOverlayActive = () => {
-    if (!this.isInteractable) {
+    if (this.isInteractable) return;
+    if (this.poeWindow.isWayland) {
+      if (!this.window) return;
+      this.activation = "opening";
       this.isInteractable = true;
+      // Real game focus is owned by KWin. Do not synthesize a false focus
+      // transition while Electron is still mapping the new overlay surface.
+      this.publishFocus(false);
+      this.activationTimer = setTimeout(() => {
+        if (this.activation !== "opening") return;
+        this.logger.write("warn [Overlay] compositor activation timed out");
+        this.dismissWaylandOverlay(this.poeWindow.isActive ? "game" : "other");
+      }, 2000);
       this.showOverlay();
       this.poeWindow.activateOverlay();
-      this.poeWindow.isActive = false;
-      // Use the real overlay as the focus target, not a transparent proxy.
-      void this.poeWindow.pauseShortcuts();
-      if (this.poeWindow.isWayland) this.publishFocus(false);
+      void this.poeWindow.pauseShortcuts().catch((error) => {
+        this.logger.write("error [Overlay] pause failed: " + String(error));
+      });
+      return;
     }
+    this.isInteractable = true;
+    this.showOverlay();
+    this.poeWindow.activateOverlay();
+    this.poeWindow.isActive = false;
+    void this.poeWindow.pauseShortcuts();
   };
 
   assertGameActive = () => {
+    if (this.poeWindow.isWayland) {
+      if (this.isInteractable) this.dismissWaylandOverlay("explicit");
+      return;
+    }
     if (this.isInteractable) {
       this.isInteractable = false;
       this.poeWindow.focusTarget();
@@ -164,6 +193,21 @@ export class OverlayWindow {
       this.syncWindowVisibility();
     }
   };
+
+  private dismissWaylandOverlay(reason: "game" | "other" | "explicit") {
+    clearTimeout(this.activationTimer);
+    this.activation = "closed";
+    this.isInteractable = false;
+    debug("[Overlay] dismiss", reason);
+    this.poeWindow.focusTarget();
+    this.publishFocus(reason === "game" || this.poeWindow.isActive);
+    if (reason === "other") {
+      void this.poeWindow.abandonOverlay();
+    } else {
+      void this.poeWindow.resumeShortcuts(reason === "explicit");
+    }
+    this.syncWindowVisibility();
+  }
 
   toggleActiveState = () => {
     this.isOverlayKeyUsed = true;
@@ -240,6 +284,11 @@ export class OverlayWindow {
   };
 
   private handlePoeWindowActiveChange = (isActive: boolean) => {
+    if (this.poeWindow.isWayland && this.isInteractable) {
+      // Only a compositor role transition (not a raw game focus snapshot)
+      // can dismiss a Wayland overlay.
+      return;
+    }
     if (isActive && this.isInteractable) {
       this.isInteractable = false;
       if (this.poeWindow.isWayland) this.poeWindow.focusTarget();

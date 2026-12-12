@@ -19,3 +19,6 @@ Experimental focusable overlay with a unique title; hidden outside interaction, 
 
 ## Preview 3
 Build wl-clipboard 2.3.0 from pinned source with ext-data-control and remove the regular clipboard popup fallback. Require generated ext-data-control support at build time. Debounce temporary game focus loss, skip identical shortcut sets, stop blind clipboard nudges, log clipboard command failures, and synthesize only after clipboard preparation. Runtime validation still required; no assertion that Ctrl delivery has been fixed. Patched wl-clipboard and protocol sources are included in the AppImage.
+
+## Preview 4
+Do not dismiss an opening Wayland overlay on the KWin inventory game-focus snapshot. Track compositor active-window role separately from raw game focus; wait for overlay role acknowledgment, and bound opening to two seconds. Actual return to game or switch to another application dismisses it; only explicit dismissal asks KWin to refocus the game. Add seven pure activation reducer tests. Copy timings and clipboard implementation are unchanged from preview 3. Reducer tests are not live KWin tests.
