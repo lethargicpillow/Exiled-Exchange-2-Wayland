@@ -1,4 +1,4 @@
-import { spawnSync } from "child_process";
+import { execFile, spawnSync } from "child_process";
 import { clipboard, Clipboard } from "electron";
 import type { Logger } from "../RemoteLogger";
 import { isKdeWayland } from "../windowing/WaylandTracker";
@@ -6,6 +6,7 @@ import { getBinPath, getBundledEnv } from "../linux/BundledBins";
 import { debug } from "../debug";
 
 const POLL_DELAY = 48;
+const WAYLAND_POLL_DELAY = 12;
 const POLL_LIMIT = 1500;
 const FORCE_EMPTY_PREFIX = "__EE2_FORCE_EMPTY_";
 
@@ -33,6 +34,26 @@ function readClipboardText(): string {
   return clipboard.readText();
 }
 
+// Do not block Electron's main event loop while waiting for a Wayland
+// clipboard owner to serve its data. Each poll completes before the next.
+function readWaylandClipboardTextAsync(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(getBinPath("wl-paste"), ["--no-newline"], {
+      encoding: "utf-8",
+      timeout: 100,
+      env: getBundledEnv(),
+    }, (error, stdout, stderr) => {
+      if (!error) {
+        resolve(stdout);
+      } else if (/no selection/i.test(stderr)) {
+        resolve("");
+      } else {
+        reject(new Error("wl-paste failed: " + (stderr.trim() || error.message)));
+      }
+    });
+  });
+}
+
 function writeClipboardText(text: string): void {
   if (USE_WL_PASTE) {
     const result = spawnSync(getBinPath("wl-copy"), ["--type", "text/plain", "--", text], {
@@ -56,7 +77,7 @@ export class HostClipboard {
   private pollPromise?: Promise<string>;
   private elapsed = 0;
   private shouldRestore = false;
-  private initialDelay = POLL_DELAY;
+  private initialDelay = USE_WL_PASTE ? WAYLAND_POLL_DELAY : POLL_DELAY;
 
   private isRestored = true;
 
@@ -76,6 +97,7 @@ export class HostClipboard {
       return await this.pollPromise;
     }
 
+    const preparationStart = performance.now();
     let textBefore = readClipboardText();
     if (isPoeItem(textBefore)) {
       textBefore = "";
@@ -93,14 +115,17 @@ export class HostClipboard {
     }
 
     // Prepare the clipboard before emitting any synthetic keys.
+    const preparedAt = performance.now();
     onReady?.();
-    debug("[ClipboardPoller] prepared; waiting for item");
+    let pollCount = 0;
+    debug("[ClipboardPoller] prepared; waiting for item", { preparationMs: Math.round(preparedAt - preparationStart), initialDelayMs: this.initialDelay });
     const deadline = Date.now() + POLL_LIMIT;
     this.pollPromise = new Promise((resolve, reject) => {
-      const poll = () => {
+      const poll = async () => {
+        pollCount++;
         let textAfter: string;
         try {
-          textAfter = readClipboardText();
+          textAfter = USE_WL_PASTE ? await readWaylandClipboardTextAsync() : readClipboardText();
         } catch (error) {
           this.pollPromise = undefined;
           reject(error);
@@ -113,11 +138,12 @@ export class HostClipboard {
             try { writeClipboardText(textBefore); }
             catch (error) { this.logger.write("warn [ClipboardPoller] restore failed: " + String(error)); }
           }
+          debug("[ClipboardPoller] item ready", { elapsedMs: Math.round(performance.now() - preparedAt), polls: pollCount });
           resolve(textAfter);
         } else {
           this.elapsed += POLL_DELAY;
           if (USE_WL_PASTE ? Date.now() < deadline : this.elapsed < POLL_LIMIT) {
-            setTimeout(poll, POLL_DELAY);
+            setTimeout(() => void poll(), USE_WL_PASTE ? WAYLAND_POLL_DELAY : POLL_DELAY);
           } else {
             if (this.shouldRestore && (!USE_WL_PASTE || textAfter.startsWith(FORCE_EMPTY_PREFIX))) {
               try { writeClipboardText(textBefore); }
@@ -132,7 +158,7 @@ export class HostClipboard {
           }
         }
       };
-      setTimeout(poll, this.initialDelay);
+      setTimeout(() => void poll(), this.initialDelay);
     });
 
     return await this.pollPromise;
@@ -169,7 +195,9 @@ export class HostClipboard {
   }
 
   updateDelay(delay: number) {
-    this.initialDelay = delay;
+    // The upstream default 48 ms is unnecessarily slow for native Wayland.
+    // Preserve user-selected non-default values.
+    this.initialDelay = USE_WL_PASTE && delay === POLL_DELAY ? WAYLAND_POLL_DELAY : delay;
   }
 }
 

@@ -261,6 +261,7 @@ export default defineComponent({
     MainProcess.onEvent("MAIN->CLIENT::item-text", (e) => {
       if (e.target !== "price-check") return;
       performance.mark("price-check-event");
+      const eventStarted = performance.now();
 
       if (Host.isElectron && !e.focusOverlay) {
         // everything in CSS pixels
@@ -302,6 +303,14 @@ export default defineComponent({
         queuePricesFetch();
       }
       performance.mark("price-check-event-end");
+      console.debug(`[EE2 latency] price-check handler ${(performance.now() - eventStarted).toFixed(1)}ms`);
+      void nextTick(() => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            console.debug(`[EE2 latency] price-check two frames ${(performance.now() - eventStarted).toFixed(1)}ms`);
+          });
+        });
+      });
     });
 
     function handleItemPaste(e: { clipboard: string; item: ParsedItem }) {

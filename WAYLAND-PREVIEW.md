@@ -25,3 +25,6 @@ Do not dismiss an opening Wayland overlay on the KWin inventory game-focus snaps
 
 ## Preview 5
 Default Wayland copy delay 10 ms and ydotool event delay 20 ms (override via EE2_COPY_DELAY_MS and EE2_KEY_DELAY_MS, respectively). Keep modifier cleanup and serial batches. Add contextual HTTP status, content type and body length diagnostics for Prices data loader; do not log response content. No claim that this identifies the runtime JSON error until reproduced. Overlay activation state machine unchanged.
+
+## Preview 6
+Native Wayland clipboard polling uses asynchronous wl-paste invocations, serialized by completion, at 12 ms intervals. Upstream default first poll delay 48 ms maps to 12 ms on Wayland; non-default settings are preserved. Clipboard preparation, 10/20 ms key timings, restoration policy and KWin activation are unchanged. Disable hidden overlay renderer background throttling by default on Wayland (set EE2_BACKGROUND_THROTTLING=1 to compare); may increase background resource usage. EE2_DEBUG now includes monotonic main-process timestamps, clipboard preparation and poll timing, overlay show/focus events and renderer handler/two-animation-frame timing. Two animation frames are not proof of actual presentation by the compositor. Market data 404 not changed.

@@ -81,6 +81,8 @@ export class OverlayWindow {
         allowRunningInsecureContent: false,
         webviewTag: true,
         spellcheck: false,
+        // Keep the hidden overlay renderer responsive to the item IPC event.
+        ...(isLinux ? { backgroundThrottling: process.env.EE2_BACKGROUND_THROTTLING === "1" } : {}),
       },
     });
 
@@ -95,6 +97,7 @@ export class OverlayWindow {
     if (isLinux) {
       this.window.on("page-title-updated", (event) => event.preventDefault());
       this.window.setTitle(WAYLAND_OVERLAY_TITLE);
+      this.window.on("show", () => debug("[Overlay] native show"));
       this.window.on("focus", () => debug("[Overlay] native focus"));
       this.window.on("blur", () => debug("[Overlay] native blur"));
     }
@@ -123,6 +126,10 @@ export class OverlayWindow {
         ({ level, message, lineNumber: line, sourceId } = args[0]);
       } else {
         [, level, message, line, sourceId] = args;
+      }
+      if (typeof message === "string" && message.startsWith("[EE2 latency]")) {
+        debug("[Renderer]", message);
+        return;
       }
       const isErr =
         level === "error" || level === "warning" || level === 2 || level === 3;
@@ -165,6 +172,7 @@ export class OverlayWindow {
         this.logger.write("warn [Overlay] compositor activation timed out");
         this.dismissWaylandOverlay(this.poeWindow.isActive ? "game" : "other");
       }, 2000);
+      debug("[Overlay] show requested");
       this.showOverlay();
       this.poeWindow.activateOverlay();
       void this.poeWindow.pauseShortcuts().catch((error) => {
