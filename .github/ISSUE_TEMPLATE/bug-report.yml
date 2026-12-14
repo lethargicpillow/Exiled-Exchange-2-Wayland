@@ -12,7 +12,7 @@ body:
     attributes:
       label: EE2 version
       description: Exact version from Settings / About or the AppImage filename.
-      placeholder: 1.0.101-wayland.1
+      placeholder: 1.0.101-wayland
     validations:
       required: true
   - type: textarea

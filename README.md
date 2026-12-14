@@ -14,8 +14,8 @@ Temporary access to the virtual keyboard device (do not run EE2 as root):
 ```sh
 sudo modprobe uinput
 sudo setfacl -m "u:$(id -un):rw" /dev/uinput
-chmod +x Exiled-Exchange-2-1.0.101-wayland.1-x86_64.AppImage
-./Exiled-Exchange-2-1.0.101-wayland.1-x86_64.AppImage
+chmod +x Exiled-Exchange-2-1.0.101-wayland-x86_64.AppImage
+./Exiled-Exchange-2-1.0.101-wayland-x86_64.AppImage
 ```
 After quitting, revoke the temporary ACL if you granted it solely for EE2: `sudo setfacl -x "u:$(id -un)" /dev/uinput`.
 
