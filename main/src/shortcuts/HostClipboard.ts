@@ -1,6 +1,7 @@
 import { execFile, spawnSync } from "child_process";
 import { randomUUID } from "node:crypto";
 import { captureWaylandItem } from "./WaylandClipboardTransaction";
+import { runClipboardOwner } from "./ClipboardOwner";
 import { clipboard } from "electron";
 import type { Logger } from "../RemoteLogger";
 import { isKdeWayland } from "../windowing/WaylandTracker";
@@ -56,16 +57,9 @@ function readWaylandClipboardTextAsync(): Promise<string> {
 }
 
 function writeWaylandClipboardText(text: string): void {
-  {
-    const result = spawnSync(getBinPath("wl-copy"), ["--type", "text/plain"], {
-      input: text,
-      encoding: "utf-8",
-      timeout: 500,
-      env: getBundledEnv(),
-    });
-    if (result.status !== 0) throw new Error("wl-copy failed: " + (result.stderr?.trim() || result.error?.message || String(result.status)));
-    return;
-  }
+  const started = performance.now();
+  runClipboardOwner(getBinPath("wl-copy"), ["--type", "text/plain"], text, getBundledEnv());
+  debug("[ClipboardPoller]", "wl-copy launcher", { elapsedMs: Math.round(performance.now() - started) });
 }
 
 async function readClipboardText(): Promise<string> {

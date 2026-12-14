@@ -2,6 +2,7 @@ import { shallowRef, watch, readonly, computed } from "vue";
 import { createGlobalState } from "@vueuse/core";
 import { Host } from "@/web/background/IPC";
 import { useLeagues } from "./Leagues";
+import { PriceRefreshGate } from "./PriceRefreshGate";
 import { AppConfig } from "../Config";
 import { PriceCheckWidget } from "../overlay/widgets";
 import { DropEntry, ITEM_BY_REF } from "@/assets/data";
@@ -149,31 +150,46 @@ export const usePoeninja = createGlobalState(() => {
 
   const isLoading = shallowRef(false);
   let PRICES_DB: PriceDatabase = [];
-  let lastUpdateTime = 0;
-  let downloadController: AbortController | undefined;
+  const refreshGate = new PriceRefreshGate(RETRY_INTERVAL_MS, UPDATE_INTERVAL_MS);
+  let lastRates: NinjaXchgRates["rates"] | undefined;
   let lastInterestTime = 0;
 
   let priceCache = new Map<string, CurrencyValue>();
 
   async function load(force: boolean = false) {
     const league = leagues.selected.value;
-    if (!league || !league.isPopular || league.realm !== "pc-ggg") return;
-    if (
-      !force &&
-      (Date.now() - lastUpdateTime < UPDATE_INTERVAL_MS ||
-        Date.now() - lastInterestTime > INTEREST_SPAN_MS)
-    )
-      return;
-    if (downloadController) downloadController.abort();
+    const key = league?.isPopular && league.realm === "pc-ggg" ? league.realm + ":" + league.id : undefined;
+    if (refreshGate.select(key)) {
+      PRICES_DB = [];
+      priceCache.clear();
+      lastRates = undefined;
+      xchgRate.value = undefined;
+      xchgRateCurrency.value = undefined;
+      isLoading.value = false;
+    }
+    if (!key || !league) return;
+    const controller = refreshGate.begin(
+      Date.now(), force, Date.now() - lastInterestTime <= INTEREST_SPAN_MS,
+    );
+    if (!controller) return;
+    let success = false;
+    const signal = controller.signal;
+    const timeout = setTimeout(() => controller.abort(), 30_000);
+    const ensureCurrent = () => {
+      const current = leagues.selected.value;
+      if (!refreshGate.owns(controller) || signal.aborted ||
+          !current?.isPopular || current.realm + ":" + current.id !== key) {
+        throw new Error("[Prices] Refresh cancelled or timed out");
+      }
+    };
     try {
       isLoading.value = true;
-      downloadController = new AbortController();
-
       // Report status and size, not response contents (which may contain private data).
-      const signal = downloadController.signal;
       const readData = async (endpoint: string) => {
+        ensureCurrent();
         const response = await Host.proxy(endpoint, { signal });
         const body = await response.text();
+        ensureCurrent();
         const description = endpoint + " HTTP " + response.status +
           " content-type=" + (response.headers.get("content-type") ?? "unknown") +
           " chars=" + body.length;
@@ -210,43 +226,49 @@ export const usePoeninja = createGlobalState(() => {
         await readData("api.exiledexchange2.dev/proxy/data/namespaceMap.json"),
       );
       const overview = await readData(
-        `api.exiledexchange2.dev/proxy/${selectedLeagueToUrl(true)}/overviewData.json`,
+        `api.exiledexchange2.dev/proxy/${leagueToUrl(league.id, true)}/overviewData.json`,
       );
       let ninjaXchg: NinjaXchgRates;
+      let database: PriceDatabase;
       try {
         ninjaXchg = parseXchg(overview.body);
-        PRICES_DB = splitJsonBlob(overview.body, ninjaSchema);
+        database = splitJsonBlob(overview.body, ninjaSchema);
       } catch (error) {
         throw new Error("[Prices] Invalid overview: " + overview.description + ": " + String(error));
       }
 
-      // TODO: update to search for requested currency instead of divine
-      const divineRates = ninjaXchg.rates;
-      const preferred = selectedCoreCurrency.value;
-
-      if (divineRates && Object.values(divineRates).some((v) => v >= 10)) {
-        if (
-          preferred &&
-          preferred.id !== "div" &&
-          divineRates[preferred.id] >= 5
-        ) {
-          xchgRate.value = divineRates[preferred.id];
-          xchgRateCurrency.value = preferred.id;
-        } else {
-          xchgRate.value = divineRates.exalted;
-          xchgRateCurrency.value = "exalted";
-        }
-      }
-
-      // Clear cache
-      priceCache = new Map<string, CurrencyValue>();
-
-      lastUpdateTime = Date.now();
+      ensureCurrent();
+      PRICES_DB = database;
+      lastRates = ninjaXchg.rates;
+      applyRates();
+      success = true;
     } catch (e) {
-      console.warn(e);
+      if (refreshGate.owns(controller)) {
+        console.warn(signal.aborted ? "[Prices] Refresh timed out; retry in 4 minutes" : e);
+      }
     } finally {
-      isLoading.value = false;
+      clearTimeout(timeout);
+      if (refreshGate.finish(controller, success, Date.now())) isLoading.value = false;
     }
+  }
+
+  // Changing display currency is local; it must not clear market data or
+  // start another request during a failure cooldown.
+  function applyRates() {
+    const divineRates = lastRates;
+    const preferred = selectedCoreCurrency.value;
+    xchgRate.value = undefined;
+    xchgRateCurrency.value = undefined;
+    if (divineRates && Object.values(divineRates).some((v) => v >= 10)) {
+      if (preferred && preferred.id !== "div" && divineRates[preferred.id] >= 5) {
+        xchgRate.value = divineRates[preferred.id];
+        xchgRateCurrency.value = preferred.id;
+      } else {
+        xchgRate.value = divineRates.exalted;
+        xchgRateCurrency.value = "exalted";
+      }
+    }
+    priceCache.clear();
   }
 
   function queuePricesFetch() {
@@ -255,7 +277,10 @@ export const usePoeninja = createGlobalState(() => {
   }
 
   function selectedLeagueToUrl(proxy: boolean): string {
-    const league = leagues.selectedId.value!;
+    return leagueToUrl(leagues.selectedId.value!, proxy);
+  }
+
+  function leagueToUrl(league: string, proxy: boolean): string {
     switch (league) {
       case "Standard":
         return "standard";
@@ -449,18 +474,17 @@ export const usePoeninja = createGlobalState(() => {
     load();
   }, RETRY_INTERVAL_MS);
 
-  watch(leagues.selectedId, () => {
-    xchgRate.value = undefined;
-    PRICES_DB = [];
-    load(true);
+  watch([
+    leagues.selectedId,
+    () => leagues.selected.value?.realm,
+    () => leagues.selected.value?.isPopular,
+  ], () => {
+    void load(true);
   });
 
   watch(selectedCoreCurrencyId, (curr, prev) => {
     if (curr === prev) return;
-    xchgRateCurrency.value = curr ?? "exalted";
-    xchgRate.value = undefined;
-    PRICES_DB = [];
-    load(true);
+    applyRates();
   });
 
   return {
