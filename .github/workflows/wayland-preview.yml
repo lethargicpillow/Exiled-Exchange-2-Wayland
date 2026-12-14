@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   package:
+    if: github.event_name != 'push' || github.event.head_commit.message != 'Publish accepted 1.0.101-wayland artifact'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -84,3 +85,77 @@ jobs:
           name: ee2-wayland-build
           path: artifacts/
           if-no-files-found: error
+
+  publish-accepted:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish accepted 1.0.101-wayland artifact'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Promote the accepted binary without rebuilding
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
+          source=efe935805a8d8ceefb31587b444b1a8889318625
+          test "$(git rev-parse HEAD^)" = "$source"
+          git diff --exit-code "$source" HEAD -- main renderer ipc
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49191140636" --jq '.head_sha + " " + .conclusion')" = "$source success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16708472052" --jq '.digest')" = "sha256:0a593e79173430bb022b1579cee82ccfa7cb250e3e7bb2784e33868f70584d32"
+          mkdir "$RUNNER_TEMP/accepted"
+          gh run download 49191140636 --repo "$GITHUB_REPOSITORY" --name ee2-wayland-build --dir "$RUNNER_TEMP/accepted"
+          cd "$RUNNER_TEMP/accepted"
+          cat <<'HASHES' | sha256sum --check
+          f6b61686eea2f4e213aee5ac7bcb761fcfb4f3d9c5eda80dc1a168f4685ecc18  Exiled-Exchange-2-1.0.101-wayland-x86_64.AppImage
+          7d1198d3be89454a45b7e270a561b724ef9bb4139fec5d66624131b5f7b13d9e  SHA256SUMS
+          d2114a86b8982cbea8ec9761c84e80bb728d0f4cf2ff7226c53446d216c66bc9  main-package-lock.json
+          cc67937873b372100420b80d17a00e18bd50df6215949e7090d23604d64c54ae  main-package.json
+          962d0bbc0e6bd10100222e2900da1e6579584900659a4a49b7fb59e2debb4e85  renderer-package-lock.json
+          fef90df3c4dcfcf185cdee357da198e1fc87328b048a6b20f6ba87a01caa7fa6  renderer-package.json
+          4a2321ce8949193cf37eaba755b83b48bd63bfcde4d8255d756f05d2394be70c  main-audit.json
+          79f236ccc68d55ae43420ab3dae791f7b8dd0e0edbbbec8877e8cacbcca21c1b  renderer-audit.json
+          HASHES
+          sha256sum -c SHA256SUMS
+          for dir in main renderer; do
+            cmp "$dir-package.json" "$GITHUB_WORKSPACE/$dir/package.json"
+            cmp "$dir-package-lock.json" "$GITHUB_WORKSPACE/$dir/package-lock.json"
+          done
+          tag=v1.0.101-wayland
+          asset=Exiled-Exchange-2-1.0.101-wayland-x86_64.AppImage
+          cat > build-provenance.json <<PROVENANCE
+          {"source_commit":"$source","upstream_commit":"dc2a099b925dd3812540d1cf4188a3da0a8f68ea","accepted_run":49191140636,"artifact_id":16708472052,"artifact_sha256":"0a593e79173430bb022b1579cee82ccfa7cb250e3e7bb2784e33868f70584d32","appimage_sha256":"f6b61686eea2f4e213aee5ac7bcb761fcfb4f3d9c5eda80dc1a168f4685ecc18"}
+          PROVENANCE
+          cat > release-notes.md <<'NOTES'
+          Independent KDE Wayland compatibility preview for Linux x86_64, based on upstream EE2 v1.0.101.
+
+          - Integrates all six upstream commits, including updated item and modifier data in ten languages, Assassin Coin and TrapTool corrections.
+          - Removes unnecessary waiting for the background wl-copy launcher and checks subprocess errors independently of exit status.
+          - Prevents overlapping market overview refreshes and enforces a four-minute retry cooldown after errors. Superseded league requests are cancelled. The upstream market data endpoint is unchanged.
+          - Updates About links, fork documentation and support information.
+
+          CI: 543 renderer tests passed (2 skipped), 23 main tests passed, parent-death control passed. This release promotes the accepted AppImage from CI run 49191140636 without rebuilding. Live KDE smoke testing was performed by the maintainer; the actual clipboard latency improvement has not been quantified in a new live log.
+
+          See the [README](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/blob/v1.0.101-wayland/README.md) for installation and permissions. Download the AppImage and SHA256SUMS, then run `sha256sum -c SHA256SUMS`.
+
+          Native Wayland does not provide full passive/auto-hide overlay behaviour, chat/stash input synthesis or full clipboard-format preservation. Automatic updates remain disabled. The market overview endpoint may still return HTTP errors; this release does not claim to repair the external service. Audit findings remain documented.
+          NOTES
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" = true
+            gh release upload "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --repo "$GITHUB_REPOSITORY" --target "$source" --draft --prerelease --title "Exiled Exchange 2 — 1.0.101 Wayland" --notes-file release-notes.md
+          fi
+          mkdir "$RUNNER_TEMP/release-verify"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$RUNNER_TEMP/release-verify"
+          printf '%s  %s\n' 'f6b61686eea2f4e213aee5ac7bcb761fcfb4f3d9c5eda80dc1a168f4685ecc18' "$RUNNER_TEMP/release-verify/$asset" | sha256sum --check
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '(.isDraft|not) and .isPrerelease')" = true
+          test "$(git -C "$GITHUB_WORKSPACE" ls-remote origin "refs/tags/$tag" | cut -f1)" = "$source"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
