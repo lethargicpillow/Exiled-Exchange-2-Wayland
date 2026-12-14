@@ -1,6 +1,6 @@
 # Exiled Exchange 2 — KDE Wayland fork
 
-Unofficial experimental Linux x86_64 port, based on [Kvan7/Exiled-Exchange-2 v0.16.5](https://github.com/Kvan7/Exiled-Exchange-2/releases/tag/v0.16.5) and the earlier KDE Wayland work by [pns-sh](https://github.com/pns-sh/Exiled-Exchange-2-Wayland/tree/v0.15.8-4).
+Unofficial experimental Linux x86_64 port, based on [Kvan7/Exiled-Exchange-2 v1.0.101](https://github.com/Kvan7/Exiled-Exchange-2/tree/dc2a099b925dd3812540d1cf4188a3da0a8f68ea) and the earlier KDE Wayland work by [pns-sh](https://github.com/pns-sh/Exiled-Exchange-2-Wayland/tree/v0.15.8-4).
 
 **Status:** unofficial Linux KDE Wayland preview. Get the tested AppImage and SHA256SUMS from [Releases](https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/releases). See [preview notes](WAYLAND-PREVIEW.md) and [pre-release audit](PRE-RELEASE-AUDIT.md). This is not the official EE2 release.
 
@@ -14,8 +14,8 @@ Temporary access to the virtual keyboard device (do not run EE2 as root):
 ```sh
 sudo modprobe uinput
 sudo setfacl -m "u:$(id -un):rw" /dev/uinput
-chmod +x Exiled-Exchange-2-0.16.5-wayland.10-x86_64.AppImage
-./Exiled-Exchange-2-0.16.5-wayland.10-x86_64.AppImage
+chmod +x Exiled-Exchange-2-1.0.101-wayland.1-x86_64.AppImage
+./Exiled-Exchange-2-1.0.101-wayland.1-x86_64.AppImage
 ```
 After quitting, revoke the temporary ACL if you granted it solely for EE2: `sudo setfacl -x "u:$(id -un)" /dev/uinput`.
 

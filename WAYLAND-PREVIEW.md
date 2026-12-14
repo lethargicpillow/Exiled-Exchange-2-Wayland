@@ -46,3 +46,7 @@ Real .9 startup log showed HTTP 403 before KWin startup. Renderer requested /con
 ## Preview 10 — first public KDE Wayland preview
 
 Electron 45.7.0, ws 8.23.2, electron-updater 6.8.12, Vue 3.5.47, Vue I18n 11.4.29, xml2js 0.6.2. Non-Wayland Electron clipboard API adapted to asynchronous calls; native Wayland helper callbacks preserved. ESLint removed from the packaged runtime. User-tested build 48930517563; 539 renderer and 19 main tests passed, 2 upstream skips, parent-death control passed. Lockfiles imported byte-for-byte from that artifact. Publish the exact accepted AppImage and its audit reports, not the later CI rebuild. Known constraints and audit disposition: PRE-RELEASE-AUDIT.md.
+
+## 1.0.101-wayland.1 development
+
+Upstream master dc2a099b925dd3812540d1cf4188a3da0a8f68ea (six commits from 13 December 2026) merged. All 26 changed renderer data/source files imported byte-for-byte, including ten language datasets, Assassin Coin and TrapTool parser/filter fixes. Retain the fork's AI policy, README, support templates, pinned dependency versions and Wayland configuration. Upstream package version adopted with a fork-specific prerelease suffix. Existing .10 release is unchanged; new candidate needs build and live acceptance.
