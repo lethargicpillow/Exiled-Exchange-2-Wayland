@@ -7,7 +7,6 @@ permissions:
   contents: read
 jobs:
   package:
-    if: github.event_name != 'push' || github.event.head_commit.message != 'Prepare 1.0.104-wayland release from verified CI artifact'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -85,81 +84,3 @@ jobs:
           name: ee2-wayland-build
           path: artifacts/
           if-no-files-found: error
-
-  publish-candidate:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Prepare 1.0.104-wayland release from verified CI artifact'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Promote exact successful build to prerelease candidate
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
-          source=ed1d498bde36c1ccdfc0b00f67a6e159df79a313
-          upstream=a025aebee21c7cda8076186806df482bba791204
-          run=50884269055
-          tag=v1.0.104-wayland
-          asset=Exiled-Exchange-2-1.0.104-wayland-x86_64.AppImage
-          test "$(git rev-parse HEAD^)" = "$source"
-          git diff --exit-code "$source" HEAD -- main renderer ipc
-          git merge-base --is-ancestor "$upstream" "$source"
-          run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")"
-          test "$(jq -r '.head_sha + " " + .conclusion' <<<"$run_json")" = "$source success"
-          artifact_id=17472944326
-          artifact_digest=sha256:27de4f4f716ca22d4fe02f6deb1836cafcf093d41bc4b660f5867d96be0d5995
-          artifact_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id")"
-          test "$(jq -r '.workflow_run.id' <<<"$artifact_json")" = "$run"
-          test "$(jq -r '.digest' <<<"$artifact_json")" = "$artifact_digest"
-          test "$(jq -r '.expired' <<<"$artifact_json")" = false
-          mkdir "$RUNNER_TEMP/candidate"
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name ee2-wayland-build --dir "$RUNNER_TEMP/candidate"
-          cd "$RUNNER_TEMP/candidate"
-          test -s "$asset"
-          test "$(wc -l < SHA256SUMS)" = 1
-          sha256sum -c SHA256SUMS
-          appimage_hash="$(sha256sum "$asset" | cut -d' ' -f1)"
-          grep -Fx "$appimage_hash  $asset" SHA256SUMS
-          for dir in main renderer; do
-            cmp "$dir-package.json" "$GITHUB_WORKSPACE/$dir/package.json"
-            cmp "$dir-package-lock.json" "$GITHUB_WORKSPACE/$dir/package-lock.json"
-            jq -e 'type == "object"' "$dir-audit.json" >/dev/null
-          done
-          test "$(jq -r '.version' main-package.json)" = "1.0.104-wayland"
-          jq -n --arg source "$source" --arg upstream "$upstream" --argjson run "$run" --argjson id "$artifact_id" --arg digest "$artifact_digest" --arg hash "$appimage_hash" \
-            '{source_commit:$source,upstream_commit:$upstream,build_run:$run,artifact_id:$id,artifact_sha256:$digest,appimage_sha256:$hash,live_kde_acceptance:false}' > build-provenance.json
-          cat > release-notes.md <<'NOTES'
-          Independent KDE Wayland compatibility preview for Linux x86_64, based on upstream EE2 v1.0.104.
-          
-          - Integrates 18 upstream commits, including updated multilingual item and modifier data, fixes for Waystones and Mageblood price checks, map and unrevealed-mod filters, and item-check improvements.
-          - Preserves the existing KDE Wayland tracker, input/clipboard implementation, pinned dependencies, and fork configuration.
-          
-          Built from the exact merged commit and promoted from a successful GitHub Actions build without rebuilding. Live KDE/PoE2 acceptance of this version has not yet been performed.
-          
-          Known issue: during extended sessions the Wayland tracker may stop recognizing the game window; restarting EE2 restores operation in the reported case. This update does not fix that issue.
-          
-          Download the AppImage and SHA256SUMS from the same release; run sha256sum -c SHA256SUMS. See the README for installation and permissions. Automatic updates remain disabled. Existing limitations of the KDE Wayland preview remain.
-          NOTES
-          # Never replace an existing release or tag.
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite." >&2
-            exit 1
-          fi
-          test -z "$(git -C "$GITHUB_WORKSPACE" ls-remote origin "refs/tags/$tag")"
-          gh release create "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --repo "$GITHUB_REPOSITORY" --target "$source" --draft --prerelease --title "Exiled Exchange 2 — 1.0.104 Wayland" --notes-file release-notes.md
-          mkdir "$RUNNER_TEMP/release-verify"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-verify"
-          for file in "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json; do
-            cmp "$file" "$RUNNER_TEMP/release-verify/$file"
-          done
-          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish --jq '[.isDraft,.isPrerelease,.targetCommitish] | @tsv')" = "$(printf 'true\ttrue\t%s' "$source")"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
