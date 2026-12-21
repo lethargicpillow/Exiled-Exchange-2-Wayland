@@ -19,7 +19,7 @@ export default defineConfig({
   },
   themeConfig: {
     // logo: 'TODO', https://github.com/vuejs/vitepress/issues/1401
-    appVersion: '1.0.101-wayland',
+    appVersion: '1.0.104-wayland',
     github: {
       releasesUrl: 'https://github.com/lethargicpillow/Exiled-Exchange-2-Wayland/releases'
     },

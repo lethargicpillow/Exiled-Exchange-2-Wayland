@@ -52,3 +52,9 @@ Electron 45.7.0, ws 8.23.2, electron-updater 6.8.12, Vue 3.5.47, Vue I18n 11.4.2
 Upstream master dc2a099b925dd3812540d1cf4188a3da0a8f68ea (six commits from 13 December 2026) merged. All 26 changed renderer data/source files imported byte-for-byte, including ten language datasets, Assassin Coin and TrapTool parser/filter fixes. Retain the fork's AI policy, README, support templates, pinned dependency versions and Wayland configuration. Upstream package version adopted with a fork-specific prerelease suffix. Existing .10 release is unchanged; new candidate needs build and live acceptance.
 
 Clipboard latency: fix inherited wl-copy stderr causing spawnSync to wait for its 500 ms timeout; treat spawn errors independently of exit status. Log launcher duration. Price overview: one in-flight request per renderer/selected league, four-minute retry cooldown after failure, abort superseded requests, retain same-league data and update currency locally. External endpoint remains unchanged. Tests cover launcher lifetime/errors and refresh gate; real KWin and HTTP acceptance pending.
+
+## 1.0.104-wayland
+
+Merged upstream master a025aebee21c7cda8076186806df482bba791204 (18 commits since v1.0.101). Import updated item/modifier datasets, Waystone and Mageblood parsing fixes, unrevealed and eight-mod map filters, item-check integration and trade updates. Preserve the fork's lockfile dependency graph, local support configuration, and Wayland/input/clipboard implementation. Upstream package version adopted with the Wayland suffix. AI-assisted integration reviewed against the three-way tree diff.
+
+Known unresolved issue: the Wayland tracker may stop recognizing the game window during extended sessions; restarting EE2 restores operation in the reported case. The upstream update does not fix that issue; live KDE/PoE2 acceptance of this candidate is pending.
