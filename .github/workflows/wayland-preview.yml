@@ -7,7 +7,6 @@ permissions:
   contents: read
 jobs:
   package:
-    if: github.event_name != 'push' || github.event.head_commit.message != 'Publish 1.0.104-wayland.1 from verified CI artifact'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -85,98 +84,3 @@ jobs:
           name: ee2-wayland-build
           path: artifacts/
           if-no-files-found: error
-
-  publish-candidate:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish 1.0.104-wayland.1 from verified CI artifact'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Promote exact successful build to prerelease
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
-          source=645fbc6b032e7e28450c8c967daaaff95ce9244a
-          run=51032713570
-          artifact_id=17534529403
-          artifact_digest=sha256:ac2cc9cbcc8160b2820f9ce286b809869dccd3b09d366743123523bf6bcb1dc4
-          expected_hash=bd97358e47b5cb586d57082ef7c9667dbf30ffef88ae6d2887be6e75d098a339
-          tag=v1.0.104-wayland.1
-          asset=Exiled-Exchange-2-1.0.104-wayland.1-x86_64.AppImage
-          test "$(git rev-parse HEAD^)" = "$source"
-          git diff --exit-code "$source" HEAD -- main renderer ipc
-          # Wait for the maintenance commit to restore the normal workflow.
-          restored=false
-          for attempt in $(seq 1 36); do
-            git fetch --no-tags origin master
-            if git diff --quiet "$source" FETCH_HEAD; then
-              restored=true
-              break
-            fi
-            sleep 5
-          done
-          test "$restored" = true
-          run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")"
-          test "$(jq -r '.head_sha + " " + .conclusion' <<<"$run_json")" = "$source success"
-          artifact_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id")"
-          test "$(jq -r '.workflow_run.id' <<<"$artifact_json")" = "$run"
-          test "$(jq -r '.workflow_run.head_sha' <<<"$artifact_json")" = "$source"
-          test "$(jq -r '.digest' <<<"$artifact_json")" = "$artifact_digest"
-          test "$(jq -r '.expired' <<<"$artifact_json")" = false
-          mkdir "$RUNNER_TEMP/candidate"
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name ee2-wayland-build --dir "$RUNNER_TEMP/candidate"
-          cd "$RUNNER_TEMP/candidate"
-          test -s "$asset"
-          test "$(wc -l < SHA256SUMS)" = 1
-          sha256sum -c SHA256SUMS
-          appimage_hash="$(sha256sum "$asset" | cut -d' ' -f1)"
-          test "$appimage_hash" = "$expected_hash"
-          grep -Fx "$appimage_hash  $asset" SHA256SUMS
-          for dir in main renderer; do
-            cmp "$dir-package.json" "$GITHUB_WORKSPACE/$dir/package.json"
-            cmp "$dir-package-lock.json" "$GITHUB_WORKSPACE/$dir/package-lock.json"
-            jq -e 'type == "object"' "$dir-audit.json" >/dev/null
-          done
-          test "$(jq -r '.version' main-package.json)" = "1.0.104-wayland.1"
-          jq -n --arg source "$source" --argjson run "$run" --argjson id "$artifact_id" --arg digest "$artifact_digest" --arg hash "$appimage_hash" \
-            '{source_commit:$source,build_run:$run,artifact_id:$id,artifact_sha256:$digest,appimage_sha256:$hash,live_kde_acceptance:false}' > build-provenance.json
-          cat > release-notes.md <<'NOTES'
-          Independent KDE Wayland compatibility preview for Linux x86_64, based on upstream EE2 v1.0.104.
-          
-          This maintenance build addresses the observed intermittent loss of the KWin tracker after extended idle sessions:
-          - Requires a generation-specific ready acknowledgement; rejects callbacks from obsolete generations.
-          - Adds idle heartbeats where KWin exposes QTimer; otherwise checks loaded state.
-          - Serializes reloads, retries failed initialization, and uses a rate-limited KWin manager fallback after a silent run.
-          - Preserves the existing compositor identity checks, shortcut pause/resume behavior and input/clipboard implementation.
-          
-          CI build and tests passed (including 35 main tests); real KDE/PoE2 acceptance is pending. The underlying KWin failure mechanism, including a possible script-ID collision, is not proven. The release is an experimental prerelease, not a confirmed fix.
-          
-          Download the AppImage and SHA256SUMS from the same release; run sha256sum -c SHA256SUMS. For diagnostic testing, launch with EE2_DEBUG=1. See the README for installation and permissions. Automatic updates remain disabled.
-          
-          AI-assisted fork-only maintenance; no dependency changes. Dependency audit reports are included; findings are not represented as fully remediated.
-          NOTES
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite." >&2
-            exit 1
-          fi
-          test -z "$(git -C "$GITHUB_WORKSPACE" ls-remote origin "refs/tags/$tag")"
-          gh release create "$tag" "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json --repo "$GITHUB_REPOSITORY" --target "$source" --draft --prerelease --title "Exiled Exchange 2 — 1.0.104 Wayland.1" --notes-file release-notes.md
-          mkdir "$RUNNER_TEMP/release-verify"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-verify"
-          for file in "$asset" SHA256SUMS build-provenance.json main-audit.json renderer-audit.json; do
-            cmp "$file" "$RUNNER_TEMP/release-verify/$file"
-          done
-          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish --jq '[.isDraft,.isPrerelease,.targetCommitish] | @tsv')" = "$(printf 'true\ttrue\t%s' "$source")"
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
-          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | @tsv')" = "$(printf 'false\ttrue')"
-          git -C "$GITHUB_WORKSPACE" ls-remote origin "refs/tags/$tag" | grep -Fx "$(printf '%s\trefs/tags/%s' "$source" "$tag")"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
