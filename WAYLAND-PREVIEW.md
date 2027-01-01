@@ -58,3 +58,7 @@ Clipboard latency: fix inherited wl-copy stderr causing spawnSync to wait for it
 Merged upstream master a025aebee21c7cda8076186806df482bba791204 (18 commits since v1.0.101). Import updated item/modifier datasets, Waystone and Mageblood parsing fixes, unrevealed and eight-mod map filters, item-check integration and trade updates. Preserve the fork's lockfile dependency graph, local support configuration, and Wayland/input/clipboard implementation. Upstream package version adopted with the Wayland suffix. AI-assisted integration reviewed against the three-way tree diff.
 
 Known unresolved issue: the Wayland tracker may stop recognizing the game window during extended sessions; restarting EE2 restores operation in the reported case. The upstream update does not fix that issue; live KDE/PoE2 acceptance of this candidate is pending.
+
+## 1.0.106 Wayland
+
+Merge upstream EE2 1.0.106 (`5b794ed75dd9cc54e4bfa8b3a6db92120626818f`): new counter and item-search widgets, updated trade listings, item/modifier and drop data, Turkish language data, and parser fixes. Preserve the 1.0.104-wayland.1 tracker verification and watchdog recovery, Linux helper packaging, local IPC safeguards, and pinned dependencies. KDE/PoE2 runtime acceptance remains pending.
