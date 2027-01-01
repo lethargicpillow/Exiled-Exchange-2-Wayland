@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   package:
+    if: github.event_name != 'push' || github.event.head_commit.message != 'Publish 1.0.106-wayland.1 restart-fix preview'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -84,3 +85,82 @@ jobs:
           name: ee2-wayland-build
           path: artifacts/
           if-no-files-found: error
+
+  publish-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish 1.0.106-wayland.1 restart-fix preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish the verified CI artifact as a prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
+          source=70c3e6638b562ef63a41eb4da08c4d207b887012
+          run=53183292323
+          tag=v1.0.106-wayland.1
+          asset=Exiled-Exchange-2-1.0.106-wayland.1-x86_64.AppImage
+          test "$(git rev-parse HEAD^)" = "$source"
+          restored=false
+          for attempt in $(seq 1 36); do
+            git fetch --no-tags origin master
+            if git diff --quiet "$source" FETCH_HEAD; then
+              restored=true
+              break
+            fi
+            sleep 5
+          done
+          test "$restored" = true
+          gh run view "$run" --json headSha,status,conclusion | jq -e --arg sha "$source" '.headSha == $sha and .status == "completed" and .conclusion == "success"'
+          test -z "$(git ls-remote origin "refs/tags/$tag")"
+          gh run download "$run" --name ee2-wayland-build --dir "$RUNNER_TEMP/preview"
+          cd "$RUNNER_TEMP/preview"
+          test -s "$asset"
+          test "$(wc -l < SHA256SUMS)" -eq 1
+          grep -Eq "^[0-9a-f]{64}  $asset$" SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for f in main renderer; do
+            git -C "$GITHUB_WORKSPACE" show "$source:$f/package.json" | cmp - "$f-package.json"
+            git -C "$GITHUB_WORKSPACE" show "$source:$f/package-lock.json" | cmp - "$f-package-lock.json"
+          done
+          jq -e '.version == "1.0.106-wayland.1"' main-package.json
+          jq -e '.version == "1.0.106-wayland.1" and .packages[""].version == "1.0.106-wayland.1"' main-package-lock.json
+          for audit in main-audit.json renderer-audit.json; do
+            jq -e 'type == "object" and has("metadata")' "$audit"
+          done
+          printf 'Source commit: %s\nBuild run: https://github.com/%s/actions/runs/%s\n' "$source" "$GITHUB_REPOSITORY" "$run" > PROVENANCE.txt
+          cat >> PROVENANCE.txt <<'EOF'
+          Build/test validation: GitHub Actions, pinned dependency sources, production AppImage.
+          Real KDE Wayland/PoE2 restart acceptance: pending.
+          EOF
+          cat > RELEASE-NOTES.md <<'EOF'
+          Maintenance preview for the KDE Wayland fork of EE2 1.0.106.
+
+          - Restore hotkeys when KWin activates PoE2 after restarting the game or EE2.
+          - Track multiple matching game windows without stale geometry or false close events.
+          - Fix early price/league state initialization before host configuration is ready.
+          - Add regression coverage for delayed activation, window replacement, overlay resume, and early league selection.
+
+          The CI build and automated tests passed. Real KDE Wayland/PoE2 restart acceptance is pending, so this is a prerelease and does not replace the current stable release.
+
+          Download the AppImage and SHA256SUMS from this release, verify them with `sha256sum -c SHA256SUMS`, then run the AppImage. AI-assisted implementation and regression tests; no runtime AI dependency.
+          EOF
+          assets=("$asset" SHA256SUMS PROVENANCE.txt main-package.json main-package-lock.json renderer-package.json renderer-package-lock.json main-audit.json renderer-audit.json)
+          sha256sum "${assets[@]}" > "$RUNNER_TEMP/verified-assets.sha256"
+          gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$source" --title "Exiled Exchange 2 $tag" --notes-file RELEASE-NOTES.md --draft --prerelease --latest=false
+          mkdir -p "$RUNNER_TEMP/release-verify"
+          gh release download "$tag" --dir "$RUNNER_TEMP/release-verify" --repo "$GITHUB_REPOSITORY"
+          cd "$RUNNER_TEMP/release-verify"
+          sha256sum -c "$RUNNER_TEMP/verified-assets.sha256"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$tag" --arg asset "$asset" '.tagName == $tag and (.isDraft | not) and .isPrerelease and ([.assets[].name] | index($asset) != null)'
+          git -C "$GITHUB_WORKSPACE" ls-remote origin "refs/tags/$tag" | grep -Fx "$(printf '%s\trefs/tags/%s' "$source" "$tag")"
