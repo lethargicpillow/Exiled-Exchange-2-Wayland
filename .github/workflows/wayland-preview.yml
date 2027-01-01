@@ -7,7 +7,6 @@ permissions:
   contents: read
 jobs:
   package:
-    if: github.event_name != 'push' || github.event.head_commit.message != 'Promote 1.0.106-wayland to stable after owner acceptance'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -85,61 +84,3 @@ jobs:
           name: ee2-wayland-build
           path: artifacts/
           if-no-files-found: error
-
-  promote-stable:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Promote 1.0.106-wayland to stable after owner acceptance'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Mark verified existing release stable
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = "lethargicpillow/Exiled-Exchange-2-Wayland"
-          base=0b19bd6563b13ec8180451c0fc27a6ca7599d4b6
-          source=59414fb7e98833889c75c3d1c5a1c712d41fd2aa
-          tag=v1.0.106-wayland
-          asset=Exiled-Exchange-2-1.0.106-wayland-x86_64.AppImage
-          digest=sha256:4da625eb23d11f1d213a24edfa3f3b81f5372d234e5f81baaf64c0c4c57e220d
-          test "$(git rev-parse HEAD^)" = "$base"
-          git diff --exit-code "$source" "$base"
-          git ls-remote origin "refs/tags/$tag" | grep -Fx "$(printf '%s\trefs/tags/%s' "$source" "$tag")"
-          restored=false
-          for attempt in $(seq 1 36); do
-            git fetch --no-tags origin master
-            if git diff --quiet "$base" FETCH_HEAD; then
-              restored=true
-              break
-            fi
-            sleep 5
-          done
-          test "$restored" = true
-          before="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
-          jq -e --arg tag "$tag" --arg asset "$asset" --arg digest "$digest" '.tag_name == $tag and (.draft == false) and (.prerelease == true) and any(.assets[]; .name == $asset and .digest == $digest)' <<<"$before" >/dev/null
-          jq -S '[.assets[] | {name,size,digest,id}] | sort_by(.name)' <<<"$before" > "$RUNNER_TEMP/assets-before.json"
-          jq -r '.body' <<<"$before" > "$RUNNER_TEMP/release-notes.md"
-          python3 - "$RUNNER_TEMP/release-notes.md" <<'PY'
-          from pathlib import Path
-          import sys
-          p=Path(sys.argv[1])
-          s=p.read_text()
-          old="Live KDE/PoE2 acceptance is pending. This is a prerelease; automatic updates remain disabled."
-          new="The fork owner confirmed the build works in the live KDE/PoE2 session and approved stable publication. The binary and build-time provenance are unchanged from the verified prerelease. Automatic updates remain disabled."
-          assert s.count(old)==1
-          p.write_text(s.replace(old,new))
-          PY
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=true --notes-file "$RUNNER_TEMP/release-notes.md"
-          after="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
-          jq -e --arg tag "$tag" '.tag_name == $tag and (.draft == false) and (.prerelease == false)' <<<"$after" >/dev/null
-          jq -S '[.assets[] | {name,size,digest,id}] | sort_by(.name)' <<<"$after" > "$RUNNER_TEMP/assets-after.json"
-          cmp "$RUNNER_TEMP/assets-before.json" "$RUNNER_TEMP/assets-after.json"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
