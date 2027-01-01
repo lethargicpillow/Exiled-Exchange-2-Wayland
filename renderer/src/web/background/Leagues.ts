@@ -25,7 +25,7 @@ export const useLeagues = createGlobalState(() => {
 
   const selectedId = computed<string | undefined>({
     get() {
-      return tradeLeagues.value.length ? AppConfig().leagueId : undefined;
+      return tradeLeagues.value.length ? AppConfig()?.leagueId : undefined;
     },
     set(id) {
       AppConfig().leagueId = id;
@@ -33,12 +33,13 @@ export const useLeagues = createGlobalState(() => {
   });
 
   const selected = computed(() => {
-    const { leagueId } = AppConfig();
-    if (!tradeLeagues.value || !leagueId) return undefined;
+    const config = AppConfig();
+    const leagueId = config?.leagueId;
+    if (!config || !leagueId) return undefined;
     const listed = tradeLeagues.value.find((league) => league.id === leagueId);
     return {
       id: leagueId,
-      realm: AppConfig().realm,
+      realm: config.realm,
       isPopular: !isPrivateLeague(leagueId) && Boolean(listed?.isPopular),
     };
   });

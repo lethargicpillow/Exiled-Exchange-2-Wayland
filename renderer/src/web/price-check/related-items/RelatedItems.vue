@@ -54,8 +54,6 @@ import { getDetailsId } from "../trends/getDetailsId";
 import { ParsedItem } from "@/parser";
 import ItemQuickPrice from "@/web/ui/ItemQuickPrice.vue";
 
-const { findPriceByQuery, autoCurrency, ITEM_DROP } = usePoeninja();
-
 function findItemByQueryId(queryId: string): BaseType | undefined {
   const [ns, encodedName] = queryId.split("::");
   const [name, variant] = encodedName.split(" // ");
@@ -68,17 +66,17 @@ function findItemByQueryId(queryId: string): BaseType | undefined {
   if (found && found.length) return found[0];
 }
 
-function findPriceByQueryId(queryId: string) {
+function findPriceByQueryId(queryId: string, prices: ReturnType<typeof usePoeninja>) {
   const [ns, encodedName] = queryId.split("::");
   const [name, variant] = encodedName.split(" // ");
-  const priceEntry = findPriceByQuery({ ns, name, variant });
+  const priceEntry = prices.findPriceByQuery({ ns, name, variant });
   if (priceEntry) {
-    return autoCurrency(priceEntry.primaryValue);
+    return prices.autoCurrency(priceEntry.primaryValue);
   }
 }
 
-function getItemPrices(queryId: string) {
-  const dropEntry = ITEM_DROP.value.find((entry) =>
+function getItemPrices(queryId: string, prices: ReturnType<typeof usePoeninja>) {
+  const dropEntry = prices.ITEM_DROP.value.find((entry) =>
     entry.query.includes(queryId),
   );
   if (!dropEntry) return null;
@@ -99,7 +97,7 @@ function getItemPrices(queryId: string) {
     out.related.push({
       icon: dbItem.icon,
       name: dbItem.name,
-      price: findPriceByQueryId(itemId),
+      price: findPriceByQueryId(itemId, prices),
       highlight: itemId === queryId,
     });
   }
@@ -110,7 +108,7 @@ function getItemPrices(queryId: string) {
     out.items.push({
       icon: dbItem.icon,
       name: dbItem.name,
-      price: findPriceByQueryId(itemId),
+      price: findPriceByQueryId(itemId, prices),
     });
   }
 
@@ -130,6 +128,9 @@ export default defineComponent({
     },
   },
   setup(props) {
+    // The global price state watches league config; initialize it only after
+    // the host config has loaded, not during module evaluation.
+    const prices = usePoeninja();
     const result = computed(() => {
       if (!props.item) return;
 
@@ -138,6 +139,7 @@ export default defineComponent({
 
       return getItemPrices(
         `${queryId.ns}::${queryId.name}${queryId.variant ? ` // ${queryId.variant}` : ""}`,
+        prices,
       );
     });
 

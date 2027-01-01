@@ -14,7 +14,7 @@ export function buildKwinScript(
   // When the overlay closes, Wayland won't let the app refocus PoE2 itself, so
   // the KWin script reactivates it on load (only on the resume reload).
   const activateSnippet = activatePoe
-    ? "try { workspace.activeWindow = list[i]; } catch (e) {}"
+    ? "if (trackedPoe) { try { workspace.activeWindow = trackedPoe; } catch (e) {} }"
     : "";
   // When the overlay OPENS, Electron can't give its own InputProxy window
   // keyboard focus on Wayland, so the user had to alt-tab to it. On the pause
@@ -134,72 +134,130 @@ function emitGeometry(w) {
   positionOverlay();
 }
 
-function trackPoe(w) {
-  call("Present", true);
-  emitGeometry(w);
-  call("Focus", !!w.active);
-  if (w.frameGeometryChanged) {
-    w.frameGeometryChanged.connect(function () { emitGeometry(w); });
+// A Steam/Proton launch can expose multiple matching windows (e.g. a
+// launcher or a recreated game window). Only the selected window owns
+// geometry; presence describes the entire set, not any single window.
+var poeWindows = [];
+var trackedPoe = null;
+var lastFocus = null;
+
+function reportFocus(focused) {
+  if (lastFocus === focused) return;
+  lastFocus = focused;
+  call("Focus", focused);
+}
+
+function selectPoe(w) {
+  if (trackedPoe === w) return;
+  var wasPresent = !!trackedPoe;
+  trackedPoe = w;
+  if (w) {
+    if (!wasPresent) call("Present", true);
+    emitGeometry(w);
+  } else {
+    lastPoeGeo = null;
+    if (wasPresent) call("Present", false);
   }
-  // Listen for PoE2's own active state changes. This is more reliable
-  // than workspace.windowActivated (which fires for ANY window becoming
-  // active and can leave us in the wrong state when intermediate windows
-  // -- notifications, daemons, our own proxy -- briefly take focus
-  // without KWin emitting a clean re-activation for PoE2 afterwards).
+}
+
+function fallbackPoe() {
+  // Prefer the actual game-sized window to a small launch/splash window
+  // if none of the candidates is currently active.
+  var best = null, bestArea = -1;
+  for (var i = 0; i < poeWindows.length; i++) {
+    var w = poeWindows[i], g = w.frameGeometry;
+    var area = g ? g.width * g.height : 0;
+    if (area > bestArea) { best = w; bestArea = area; }
+  }
+  return best;
+}
+
+function watchPoe(w) {
+  if (poeWindows.indexOf(w) !== -1) return;
+  poeWindows.push(w);
+  if (w.frameGeometryChanged) {
+    w.frameGeometryChanged.connect(function () {
+      if (trackedPoe === w) emitGeometry(w);
+    });
+  }
+  // Also reconcile on per-window signals, in case workspace activation
+  // notifications are missed. An inactive secondary window must never
+  // override the state of the active game.
   if (w.activeChanged) {
     w.activeChanged.connect(function () {
-      call("Focus", !!w.active);
+      if (poeWindows.indexOf(w) !== -1) syncPoe(workspace.activeWindow);
       updateOverlayStacking();
     });
   }
   if (w.closed) {
-    w.closed.connect(function () { call("Present", false); });
+    w.closed.connect(function () {
+      var i = poeWindows.indexOf(w);
+      if (i === -1) return;
+      poeWindows.splice(i, 1);
+      // The compositor may still expose the closing window as active.
+      syncPoe(workspace.activeWindow === w ? null : workspace.activeWindow);
+      updateOverlayStacking();
+    });
   }
+}
+
+function syncPoe(active) {
+  var focused = isPoeWindow(active);
+  if (focused) {
+    watchPoe(active);
+    selectPoe(active);
+  } else if (poeWindows.indexOf(trackedPoe) === -1) {
+    selectPoe(fallbackPoe());
+  }
+  reportFocus(focused);
 }
 
 call("Hello", "begin");
 try {
 
-// Inventory pass -- find PoE2 and (if already up) the overlay window.
+// Inventory all candidates, then select the active or largest game window.
 var list = workspace.windowList ? workspace.windowList() : workspace.clientList();
-var foundPoe = false, foundOverlay = false;
+var foundOverlay = false;
 for (var i = 0; i < list.length; i++) {
-  if (!foundPoe && isPoeWindow(list[i])) { trackPoe(list[i]); ${activateSnippet} foundPoe = true; }
+  if (isPoeWindow(list[i])) watchPoe(list[i]);
   else if (!foundOverlay && isOverlayWindow(list[i])) { trackOverlay(list[i]); foundOverlay = true; }
 }
+syncPoe(workspace.activeWindow);
 
-if (!foundPoe) call("Focus", false);
-
-// On the overlay-open (pause) reload, focus the InputProxy from the compositor.
-${overlayActivateSnippet}
-
-// PoE2 or the overlay appearing later
+// PoE2 or the overlay appearing later.
 var added = workspace.windowAdded || workspace.clientAdded;
 if (added) {
   added.connect(function (w) {
-    if (isPoeWindow(w)) trackPoe(w);
-    else if (isOverlayWindow(w)) {
+    if (isPoeWindow(w)) {
+      watchPoe(w);
+      syncPoe(workspace.activeWindow);
+    } else if (isOverlayWindow(w)) {
       trackOverlay(w);
       if (${activateOverlay ? "true" : "false"} && isPoeWindow(workspace.activeWindow)) workspace.activeWindow = w;
     }
   });
 }
 
-// Whenever the active window changes, update overlay stacking so it stays
-// above the game but never floats over unrelated apps (console, browser, ...).
+// Activation itself is sufficient to update focus and select the game
+// window, even if the initially watched window never emits activeChanged.
 if (workspace.windowActivated) {
   workspace.windowActivated.connect(function (w) {
+    syncPoe(w);
     updateOverlayStacking();
     reportActiveWindow(w, false);
   });
 }
 
+// Restore focus to the selected game only on an explicit resume reload.
+${activateSnippet}
+// On the overlay-open (pause) reload, focus the InputProxy from the compositor.
+${overlayActivateSnippet}
+
+// Reconcile even if KWin did not deliver an activation signal synchronously.
+syncPoe(workspace.activeWindow);
+updateOverlayStacking();
 // Report an inventory snapshot separately from real activation events.
 reportActiveWindow(workspace.activeWindow, true);
-
-// Focus tracking is done per-PoE-window via w.activeChanged inside
-// trackPoe (see comment there for why workspace-level activation events
-// proved unreliable).
 
 // Cursor position feed. uiohook doesn't see mousemove while PoE2 owns the
 // pointer (KWin doesn't forward to XWayland), and Electron's
